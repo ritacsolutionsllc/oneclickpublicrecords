@@ -1,18 +1,20 @@
 """Push scraper results into a Base44 app via the Base44 Apps API.
 
 Base44 apps expose a REST API (Dashboard -> API page -> create access token):
-    https://app.base44.com/api/apps/{app_id}/entities/{Entity}/...
+    https://app.base44.com/api/apps/{app_id}/...
 
-In your Base44 app, create entities named ``SurplusRecord`` and ``FormDoc``
-(or set them via env). Then sync:
+Typical flow (entities must exist before pushing records):
 
-    python base44_sync.py                       # both datasets, dry-run by default
+    python base44_sync.py --list-entities      # see what exists in the app
+    python base44_sync.py --ensure-entities    # create SurplusRecord + FormDoc if missing
+    python base44_sync.py --entity SurplusRecord --from-db            # dry-run
     python base44_sync.py --push --entity SurplusRecord --from-db
-    python base44_sync.py --push --entity FormDoc --from-csv data/out/forms_catalog.csv
+    python base44_sync.py --push --entity FormDoc --from-csv data/out/forms_catalog.csv \
+        --key-fields state,doc_url
 
 Environment:
     BASE44_APP_ID    app id from the Base44 dashboard URL
-    BASE44_TOKEN     personal access token (full_access for writes)
+    BASE44_TOKEN     personal access token (full_access for --ensure-entities / --push)
 """
 
 from __future__ import annotations
@@ -28,6 +30,48 @@ from pathlib import Path
 API_BASE = "https://app.base44.com/api/apps"
 BATCH = 200
 
+TEXT = {"type": "string"}
+NUMBER = {"type": "number"}
+BOOL = {"type": "boolean"}
+
+ENTITY_SCHEMAS: dict[str, dict] = {
+    "SurplusRecord": {
+        "properties": {
+            "state": TEXT,
+            "county": TEXT,
+            "case_or_parcel_id": TEXT,
+            "owner_name": TEXT,
+            "property_address": TEXT,
+            "sale_date": TEXT,
+            "surplus_amount": NUMBER,
+            "claim_deadline": TEXT,
+            "source_url": TEXT,
+            "file_last_updated": TEXT,
+            "scraped_at": TEXT,
+            "is_new": BOOL,
+            "is_high_value": BOOL,
+            "external_key": TEXT,
+        },
+        "required": ["state", "county", "case_or_parcel_id", "external_key"],
+    },
+    "FormDoc": {
+        "properties": {
+            "state": TEXT,
+            "program_office": TEXT,
+            "form_name": TEXT,
+            "doc_url": TEXT,
+            "page_url": TEXT,
+            "matched_keyword": TEXT,
+            "file_ext": TEXT,
+            "local_path": TEXT,
+            "sha256": TEXT,
+            "scraped_at": TEXT,
+            "external_key": TEXT,
+        },
+        "required": ["state", "form_name", "external_key"],
+    },
+}
+
 
 def _auth() -> tuple[str, str]:
     app_id = os.environ.get("BASE44_APP_ID", "")
@@ -35,6 +79,73 @@ def _auth() -> tuple[str, str]:
     if not app_id or not token:
         sys.exit("Set BASE44_APP_ID and BASE44_TOKEN (see module docstring).")
     return app_id, token
+
+
+def _headers(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}",
+            "Content-Type": "application/json"}
+
+
+def _die_http(resp, hint: str = "") -> None:
+    body = ""
+    try:
+        body = resp.text[:500]
+    except Exception:
+        pass
+    sys.exit(f"HTTP {resp.status_code} for {resp.url}\nResponse: {body}\n{hint}")
+
+
+def list_entities() -> None:
+    import requests
+
+    app_id, token = _auth()
+    resp = requests.get(f"{API_BASE}/{app_id}/entity-schemas",
+                        headers=_headers(token), timeout=60)
+    if resp.status_code != 200:
+        _die_http(resp, "If this is a 404/401, check BASE44_APP_ID and that the "
+                        "token is valid (Dashboard -> API page).")
+    payload = resp.json()
+    schemas = payload.get("schemas", [])
+    print(f"App {app_id} has {len(schemas)} entities:")
+    for s in schemas:
+        name = s.get("entity_name", "?")
+        schema = s.get("entity_schema") or {}
+        props = ", ".join((schema.get("properties") or {}).keys())
+        print(f"  - {name}" + (f"  ({props})" if props else ""))
+    if not schemas:
+        print("  (none — run with --ensure-entities to create SurplusRecord and FormDoc)")
+
+
+def ensure_entities() -> None:
+    import requests
+
+    app_id, token = _auth()
+    root = f"{API_BASE}/{app_id}"
+    headers = _headers(token)
+
+    resp = requests.get(f"{root}/entity-schemas", headers=headers, timeout=60)
+    if resp.status_code != 200:
+        _die_http(resp, "Could not read existing entities; check BASE44_APP_ID/token.")
+    existing = {s.get("entity_name") for s in resp.json().get("schemas", [])}
+
+    for name, spec in ENTITY_SCHEMAS.items():
+        if name in existing:
+            print(f"  = {name} already exists, skipping")
+            continue
+        body = {"entity_name": name,
+                "entity_schema": {"name": name, "type": "object",
+                                  "properties": spec["properties"],
+                                  "required": spec["required"]}}
+        resp = requests.post(f"{root}/entity-schemas", headers=headers,
+                             json=body, timeout=60)
+        if resp.status_code in (200, 201):
+            print(f"  + created {name}")
+        else:
+            _die_http(resp, f"Could not create {name}. You can create it in the "
+                            "builder chat instead (see docs/BASE44_INTEGRATION.md Part 1.1).")
+    print("Done. If your app UI does not show them yet, reload the builder — "
+          "note the API-created schema may need a matching entities config file; "
+          "the builder-chat route (docs/BASE44_INTEGRATION.md Part 1.1) is the durable one.")
 
 
 def records_from_db(db_path: Path) -> list[dict]:
@@ -63,8 +174,7 @@ def push(records: list[dict], entity: str, dry_run: bool) -> None:
 
     app_id, token = _auth()
     base = f"{API_BASE}/{app_id}/entities/{entity}"
-    headers = {"Authorization": f"Bearer {token}",
-               "Content-Type": "application/json"}
+    headers = _headers(token)
 
     # Existing keys -> update instead of create (no duplicate re-imports).
     existing: dict[str, str] = {}
@@ -73,6 +183,17 @@ def push(records: list[dict], entity: str, dry_run: bool) -> None:
         resp = requests.get(f"{base}/v2/list",
                             params={"offset": offset, "limit": BATCH},
                             headers=headers, timeout=60)
+        if resp.status_code == 404:
+            sys.exit(
+                f"HTTP 404 for {resp.url}\n"
+                f"Response: {resp.text[:300]}\n"
+                f"The entity '{entity}' does not exist in app {app_id} "
+                "(or the name's spelling/case differs).\n"
+                "Fix: run  python base44_sync.py --list-entities  to see existing "
+                "entities, then either\n"
+                f"  python base44_sync.py --ensure-entities        (auto-create {entity})\n"
+                "or create it in the builder chat (docs/BASE44_INTEGRATION.md Part 1.1), "
+                "then retry this command.")
         resp.raise_for_status()
         payload = resp.json()
         data = payload.get("data", payload if isinstance(payload, list) else [])
@@ -97,6 +218,9 @@ def push(records: list[dict], entity: str, dry_run: bool) -> None:
         chunk = to_create[i:i + BATCH]
         resp = requests.post(f"{base}/bulk", json=chunk,
                              headers=headers, timeout=120)
+        if resp.status_code == 404:
+            sys.exit(f"HTTP 404 creating records in {entity}: {resp.text[:300]}\n"
+                     "Run --ensure-entities first.")
         resp.raise_for_status()
         print(f"  created {i + len(chunk)}/{len(to_create)}")
     for i in range(0, len(to_update), BATCH):
@@ -111,8 +235,12 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Sync scraper output to Base44")
     parser.add_argument("--push", action="store_true",
                         help="actually write; default is a dry-run")
-    parser.add_argument("--entity", required=True,
+    parser.add_argument("--entity", default="",
                         help="Base44 entity name, e.g. SurplusRecord or FormDoc")
+    parser.add_argument("--list-entities", action="store_true",
+                        help="list entities that exist in the app and exit")
+    parser.add_argument("--ensure-entities", action="store_true",
+                        help="create SurplusRecord/FormDoc schemas if missing and exit")
     parser.add_argument("--from-db", action="store_true",
                         help="sync surplus_records from SQLite")
     parser.add_argument("--from-csv", help="sync from a CSV file")
@@ -121,6 +249,16 @@ def main() -> None:
     parser.add_argument("--db", default="data/out/surplus_records.sqlite3")
     args = parser.parse_args()
 
+    if args.list_entities:
+        list_entities()
+        return
+    if args.ensure_entities:
+        ensure_entities()
+        return
+
+    if not args.entity:
+        sys.exit("Choose --entity SurplusRecord or FormDoc "
+                 "(or run --list-entities / --ensure-entities).")
     if args.from_db:
         records = records_from_db(Path(args.db))
     elif args.from_csv:

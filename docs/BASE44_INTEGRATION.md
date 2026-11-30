@@ -147,8 +147,14 @@ counties cost seconds; the sync then pushes only new/changed records.
 
 - **401 on sync** → token missing/expired; recreate on the API page, re-set
   `BASE44_TOKEN`.
-- **404 on `/entities/...`** → entity name mismatch; names are case-sensitive
-  (`SurplusRecord`, not `surplusrecords`).
+- **404 on `/entities/...`** → the entity does not exist yet (most common), or
+  the name is misspelled/case-mismatched (`SurplusRecord`, not
+  `surplusrecords`). Diagnose and fix in one step:
+  `python base44_sync.py --list-entities` (shows what exists), then
+  `python base44_sync.py --ensure-entities` (auto-creates `SurplusRecord` and
+  `FormDoc` if missing), then retry the push. If `--list-entities` itself
+  404s, `BASE44_APP_ID` is wrong or your plan lacks the Apps API — check the
+  Dashboard → API page.
 - **Duplicates appearing** → you imported the same CSV via chat *and* the API;
   chat import doesn't set `external_key`. Delete those rows (Data → table →
   delete) and rely on the sync script only.
