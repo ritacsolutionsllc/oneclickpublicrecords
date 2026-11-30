@@ -117,7 +117,9 @@ def list_entities() -> None:
         name = s.get("entity_name", "?")
         schema = s.get("entity_schema") or {}
         props = ", ".join((schema.get("properties") or {}).keys())
-        print(f"  - {name}" + (f"  ({props})" if props else ""))
+        required = schema.get("required") or []
+        req_note = f"  [required: {', '.join(required)}]" if required else ""
+        print(f"  - {name}" + (f"  ({props})" if props else "") + req_note)
     if not schemas:
         print("  (none — run with --ensure-entities to create SurplusRecord and FormDoc)")
 
@@ -176,13 +178,16 @@ def records_from_csv(csv_path: Path, key_fields: list[str]) -> list[dict]:
 
 
 def push(records: list[dict], entity: str, dry_run: bool,
-         field_map: dict[str, str] | None = None) -> None:
+         field_map: dict[str, str] | None = None, limit: int | None = None) -> None:
     import requests
 
     app_id, token = _auth()
     base = f"{API_BASE}/{app_id}/entities/{entity}"
     headers = _headers(token)
     field_map = field_map or {}
+    if limit is not None:
+        records = records[:limit]
+        print(f"--limit {limit}: pushing only the first {limit} record(s)")
 
     def mapped(r: dict) -> dict:
         return {field_map.get(k, k): v for k, v in r.items()}
@@ -272,6 +277,8 @@ def main() -> None:
     parser.add_argument("--field-map", default="",
                         help="rename fields before push: src=dst,src=dst "
                              "(to match an existing entity's schema)")
+    parser.add_argument("--limit", type=int, default=None,
+                        help="push only the first N records (test run)")
     parser.add_argument("--db", default="data/out/surplus_records.sqlite3")
     args = parser.parse_args()
 
@@ -298,7 +305,8 @@ def main() -> None:
             src, _, dst = pair.strip().partition("=")
             if src and dst:
                 field_map[src] = dst
-    push(records, args.entity, dry_run=not args.push, field_map=field_map)
+    push(records, args.entity, dry_run=not args.push, field_map=field_map,
+         limit=args.limit)
 
 
 if __name__ == "__main__":
