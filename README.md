@@ -175,6 +175,44 @@ and fully empty rows are dropped before dedup.
 Counties run in parallel with 3 workers by default; the database is written
 only from the main thread, keeping SQLite safe without extra locking.
 
+## Claim forms & power of attorney (all 50 states + DC)
+
+The `forms/` directory is the requirements knowledge base for filing claims:
+
+| File | Contents |
+| --- | --- |
+| `forms/state_forms_reference.csv` | 51 jurisdictions: official unclaimed-property program, claim portal, forms page, POA policy, POA/representative form links, county surplus-funds notes. |
+| `forms/required_documents.csv` | Document checklist per claim scenario: owner, heir/estate, business, POA, minor, county tax-sale excess proceeds. |
+| `forms/POA_GUIDE.md` | How authorized representation actually works: POA vs state representative forms, notarization, the POA-dies-at-death rule and the estate track. |
+
+`scraper/forms.py` keeps the catalog fresh — it visits each program's pages
+and harvests claim-form / POA / affidavit links into
+`data/out/forms_catalog.csv`:
+
+```bash
+python -m scraper.forms --states CA,TX --download   # + save matched PDFs
+python -m scraper.forms --check-links               # re-verify every reference URL
+```
+
+Note: some programs (e.g. Texas claimittexas.gov) are JavaScript single-page
+apps; run `playwright install chromium` so those pages render before link
+harvesting. `verified` in the reference CSV marks URLs confirmed reachable
+from the last link check — several .gov sites block datacenter IPs, so check
+again from your own network.
+
+## Base44 integration
+
+See [docs/BASE44_INTEGRATION.md](docs/BASE44_INTEGRATION.md). Recommended
+path: create `SurplusRecord` / `FormDoc` entities in the app, then run
+`base44_sync.py` (Apps API, idempotent upserts by the scraper's dedup key)
+after each scrape:
+
+```powershell
+$env:BASE44_APP_ID = "..."; $env:BASE44_TOKEN = "..."
+python base44_sync.py --push --entity SurplusRecord --from-db
+python base44_sync.py --push --entity FormDoc --from-csv data/out/forms_catalog.csv --key-fields state,doc_url
+```
+
 ## Tests
 
 ```bash
