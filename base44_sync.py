@@ -257,6 +257,9 @@ def push(records: list[dict], entity: str, dry_run: bool,
 
     # Existing keys -> update instead of create (no duplicate re-imports).
     # v2/list is cursor-based: limit + cursor, response = items/next_cursor/has_more.
+    # external_key may itself be renamed by --field-map (e.g. to dedupe_hash);
+    # existing records must be read under that same name.
+    key_field = field_map.get("external_key", "external_key")
     existing: dict[str, str] = {}
     cursor = None
     while True:
@@ -282,8 +285,8 @@ def push(records: list[dict], entity: str, dry_run: bool,
         payload = resp.json()
         data = payload.get("items") or []
         for rec in data:
-            if rec.get("external_key"):
-                existing[rec["external_key"]] = rec.get("id", "")
+            if rec.get(key_field):
+                existing[rec[key_field]] = rec.get("id", "")
         if not payload.get("has_more"):
             break
         cursor = payload.get("next_cursor")
@@ -296,9 +299,8 @@ def push(records: list[dict], entity: str, dry_run: bool,
     print(f"{entity}: {len(prepared)} records -> {len(to_create)} create, "
           f"{len(to_update)} update")
     if dry_run:
-        for _, clean in to_create[:5]:
-            print("  would create:", clean.get("dedupe_hash")
-                  or clean.get("external_key") or clean.get("id", "?"))
+        for clean in to_create[:5]:
+            print("  would create:", clean.get(key_field, "?"))
         return
 
     for i in range(0, len(to_create), BATCH):
