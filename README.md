@@ -1,2 +1,140 @@
-# oneclickpublicrecords
-scraper for public records
+# County Tax-Sale Surplus Funds Scraper
+
+A modular, production-ready Python pipeline that discovers, downloads, parses,
+and normalizes county tax-sale **surplus funds / excess proceeds** public
+records into a single clean dataset (CSV + SQLite), with change detection,
+politeness controls, resume support, and new/high-value alerts.
+
+## Project structure
+
+```
+surplus-scraper/
+├── main.py                  # CLI entry point (in scraper/ package, run via -m)
+├── scraper/
+│   ├── config.py            # paths, rate limits, thresholds, schema constants
+│   ├── discovery.py         # sources.csv loading, keyword crawling, link harvest
+│   ├── downloader.py        # polite fetching, retries, caching, checkpoint
+│   ├── parsers.py           # HTML / PDF (incl. OCR) / XLSX / XLS / CSV / DOCX
+│   ├── normalizer.py        # schema mapping, dates, currency, dedupe, flags
+│   ├── storage.py           # SQLite upserts, CSV export, failed-file log
+│   ├── main.py              # pipeline orchestration
+│   └── utils.py             # logging, hashing, per-domain rate limiter
+├── sources.csv              # seed list of target sources (template included)
+├── tests/                   # pytest unit tests with generated sample data
+├── requirements.txt
+└── data/                    # runtime output (gitignored): raw/, out/, checkpoint.json
+```
+
+## Setup
+
+```bash
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+Optional but recommended:
+
+```bash
+# OCR for scanned PDFs — install the tesseract binary:
+sudo apt-get install tesseract-ocr          # Debian/Ubuntu
+brew install tesseract                      # macOS
+
+# JavaScript-rendered portals:
+playwright install chromium
+```
+
+## Configuring targets: `sources.csv`
+
+One row per source; set `enabled=false` to disable without deleting.
+
+| Column | Meaning |
+|---|---|
+| `state`, `county` | Identifiers used in the output schema and dedup key |
+| `seed_url` | Starting page (list of surplus listings, treasurer/TC home, etc.) |
+| `mode` | `seed` = harvest document links from the seed page; `crawl` = follow keyword-matching internal pages first |
+| `keywords` | Comma-separated keywords for `crawl` mode (defaults: surplus, excess proceeds, unclaimed, tax sale) |
+| `js_render` | `true` to render the page with Playwright (JS portals) |
+| `enabled` | `true`/`false` |
+| `css_overrides` | Optional `;`-separated CSS selectors restricting which anchors are harvested (per-county overrides), e.g. `table.listing a; div.content a` |
+
+## Running
+
+```bash
+# Incremental run (default: skips unchanged files, flags new records)
+python -m scraper.main
+
+# Point at a different source list, one county only, custom high-value alert
+python -m scraper.main --sources sources.csv --county Alameda --high-value 50000
+
+# Full refresh: re-parse even unchanged files
+python -m scraper.main --full
+```
+
+### Outputs
+
+- `data/out/surplus_records.sqlite3` — normalized records with `first_seen`,
+  `last_seen`, and `is_high_value` columns.
+- `data/out/surplus_records.csv` — flat export of the same data.
+- `data/out/failed_files.log` — every file that failed to download or parse,
+  with reason (tab-separated: timestamp, source_url, local_path, error).
+- `data/checkpoint.json` — per-URL state (ETag, Last-Modified, SHA-256) for
+  change detection and resume. Delete it to force a full re-fetch.
+- `data/out/scraper.log` — run log; NEW HIGH-VALUE records are logged at
+  WARNING level for easy alerting.
+
+## Data schema
+
+| Field | Cleaning rule |
+|---|---|
+| `state`, `county` | From `sources.csv` |
+| `case_or_parcel_id` | Header-alias mapping (case #, parcel, APN, AIN, item #, ...) |
+| `owner_name`, `property_address` | Whitespace-trimmed |
+| `sale_date`, `claim_deadline` | Normalized to `YYYY-MM-DD` (many input formats) |
+| `surplus_amount` | Currency → float; `(...)` = negative; non-numeric → blank |
+| `source_url` | Document URL the record was parsed from |
+| `file_last_updated` | Server `Last-Modified` header, when provided |
+| `scraped_at` | UTC ISO-8601 timestamp of the run |
+
+**Dedup key:** `state + county + case_or_parcel_id + surplus_amount`
+(configurable via `DEDUP_FIELDS` in `scraper/config.py`). Summary/total rows
+and fully empty rows are dropped before dedup.
+
+## Politeness & resilience
+
+- `robots.txt` is checked for every URL (requests are skipped when disallowed).
+- Max one request per domain every 2 s (`RATE_LIMIT_SECONDS`), thread-safe.
+- Exponential backoff with jitter on 408/429/5xx and network errors
+  (4 attempts by default; `MAX_RETRIES`).
+- Rotating User-Agent header per request.
+- Interrupted runs resume: unchanged files (304 / matching SHA-256) are
+  skipped, so re-running is cheap and idempotent.
+
+## Tests
+
+```bash
+pytest tests/ -v
+```
+
+The suite generates its own sample HTML, CSV, XLSX, DOCX, and native-text PDF
+fixtures and covers parsers, header mapping, date/currency normalization,
+summary-row filtering, dedup, alert flags, and SQLite upsert semantics.
+
+## Scheduling
+
+Any cron/systemd timer works; runs are incremental by default:
+
+```cron
+0 6 * * 1  cd /path/to/surplus-scraper && .venv/bin/python -m scraper.main >> data/out/cron.log 2>&1
+```
+
+New records are visible via `is_new`-style queries (compare `first_seen` to
+the run date) and `is_high_value = 1` flags the entries at/above
+`HIGH_VALUE_THRESHOLD`.
+
+## Extending
+
+- New field: add an alias in `normalizer.FIELD_ALIASES` and the column in
+  `normalizer.OUTPUT_FIELDS` + `storage.SCHEMA`.
+- New format: add a `parse_<fmt>` function in `parsers.py`, register it in
+  `SUPPORTED_EXTS` / `parse_any`.
+- New source: append a row to `sources.csv`.

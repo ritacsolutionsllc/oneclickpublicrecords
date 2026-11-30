@@ -1,0 +1,23 @@
+# Core HTTP + parsing
+requests>=2.31
+beautifulsoup4>=4.12
+lxml>=5.0
+
+# Data handling
+pandas>=2.0
+openpyxl>=3.1
+xlrd>=2.0.1
+
+# PDF extraction (native text)
+pdfplumber>=0.11
+PyMuPDF>=1.24
+
+# OCR fallback for scanned PDFs (requires the tesseract binary on PATH)
+pytesseract>=0.3.10
+Pillow>=10.0
+
+# Word documents
+python-docx>=1.1
+
+# Optional: JS-rendered portals. Install browsers with: playwright install chromium
+playwright>=1.44

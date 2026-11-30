@@ -1,0 +1,152 @@
+"""Tax-sale surplus-funds scraper.
+
+Pipeline: discover -> download (cached) -> parse -> normalize -> dedupe ->
+store (SQLite + CSV), with failed-file logging and new/high-value alerts.
+
+Run from the project root:
+    python -m scraper.main --sources sources.csv --incremental
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+import requests
+
+if __package__ in (None, ""):  # allow `python scraper/main.py` too
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+try:
+    from . import config, discovery, parsers, storage
+    from .downloader import Checkpoint, Downloader
+    from .normalizer import dedupe, enrich_flags, normalize_rows, record_key
+    from .utils import get_logger
+except ImportError:  # pragma: no cover
+    import config
+    import discovery
+    import parsers
+    import storage
+    from downloader import Checkpoint, Downloader
+    from normalizer import dedupe, enrich_flags, normalize_rows, record_key
+    from utils import get_logger
+
+logger = get_logger(__name__)
+
+
+def run(sources_path: str, incremental: bool = True,
+        high_value: float = config.HIGH_VALUE_THRESHOLD) -> dict:
+    checkpoint = Checkpoint()
+    downloader = Downloader(checkpoint=checkpoint)
+    conn = storage.init_db()
+
+    known_keys: set[tuple] = set()
+    if incremental:
+        known_keys = {
+            tuple(r) for r in conn.execute(
+                "SELECT state, county, case_or_parcel_id, surplus_amount "
+                "FROM surplus_records"
+            )
+        }
+
+    totals = {"records": 0, "new": 0, "updated": 0, "failures": 0, "files": 0}
+
+    for source in discovery.load_sources(sources_path):
+        logger.info("=== %s / %s (%s) ===", source.state, source.county, source.mode)
+
+        def fetch_html(url: str, _src=source) -> str | None:
+            if _src.js_render:
+                rendered = discovery.fetch_rendered(url)
+                if rendered:
+                    return rendered
+            return downloader.fetch_html(url)
+
+        for doc_url in discovery.discover(source, fetch_html):
+            result = downloader.fetch_document(doc_url, source.county)
+            if not result.local_path:
+                totals["failures"] += 1
+                storage.log_failure(doc_url, "", result.error or "download_failed")
+                continue
+            if not result.changed:
+                logger.info("Skipping unchanged file: %s", doc_url)
+                continue
+            totals["files"] += 1
+
+            file_last_updated = checkpoint.get(doc_url).get("last_modified") or ""
+            try:
+                raw_rows = parsers.parse_any(result.local_path)
+            except ValueError as exc:
+                totals["failures"] += 1
+                storage.log_failure(doc_url, result.local_path, str(exc))
+                continue
+
+            records = normalize_rows(
+                raw_rows, source_url=doc_url, county=source.county,
+                state=source.state, file_last_updated=file_last_updated,
+            )
+            records = dedupe(records)
+            enrich_flags(records, known_keys, high_value)
+            counts = storage.upsert_records(conn, records)
+            totals["records"] += len(records)
+            totals["new"] += counts["new"]
+            totals["updated"] += counts["updated"]
+
+            for rec in records:
+                if rec["is_new"] and rec["is_high_value"]:
+                    logger.warning("NEW HIGH-VALUE: %s %s %s $%.2f %s",
+                                   rec["state"], rec["county"],
+                                   rec["case_or_parcel_id"], rec["surplus_amount"],
+                                   rec["source_url"])
+            known_keys |= {record_key(r) for r in records}
+
+    storage.export_csv(conn)
+    conn.close()
+    logger.info("Run complete: %s", totals)
+    return totals
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(
+        prog="surplus-scraper",
+        description="Scrape county tax-sale surplus/excess-proceeds records.",
+    )
+    ap.add_argument("--sources", default=str(config.PROJECT_ROOT / "sources.csv"),
+                    help="Path to the seed sources CSV")
+    ap.add_argument("--county", action="append",
+                    help="Limit run to one or more counties (repeatable)")
+    ap.add_argument("--full", action="store_true",
+                    help="Re-scrape even unchanged files (default: incremental)")
+    ap.add_argument("--high-value", type=float, default=config.HIGH_VALUE_THRESHOLD,
+                    help="USD threshold for high-value alerts")
+    args = ap.parse_args(argv)
+
+    if args.county:
+        args.sources = _filter_sources(args.sources, args.county)
+
+    started = datetime.now(timezone.utc)
+    totals = run(args.sources, incremental=not args.full, high_value=args.high_value)
+    print(f"Finished in {(datetime.now(timezone.utc) - started).total_seconds():.0f}s "
+          f"-> {config.CSV_OUT_PATH}")
+    return 0
+
+
+def _filter_sources(sources_path: str, counties: list[str]) -> str:
+    """Write a filtered temp CSV for this run and return its path."""
+    import csv as _csv
+
+    wanted = {c.lower() for c in counties}
+    rows = list(_csv.DictReader(open(sources_path, newline="", encoding="utf-8-sig")))
+    fields = rows[0].keys() if rows else []
+    filtered = [r for r in rows if r.get("county", "").lower() in wanted]
+    tmp = Path(sources_path).with_suffix(".filtered.csv")
+    with open(tmp, "w", newline="", encoding="utf-8") as fh:
+        writer = _csv.DictWriter(fh, fieldnames=fields)
+        writer.writeheader()
+        writer.writerows(filtered)
+    return str(tmp)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

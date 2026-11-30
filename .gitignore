@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.venv/
+data/raw/
+data/out/
+data/checkpoint.json
+.pytest_cache/

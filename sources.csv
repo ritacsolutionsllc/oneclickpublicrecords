@@ -1,0 +1,4 @@
+state,county,seed_url,mode,keywords,js_render,enabled,css_overrides,notes
+CA,Alameda,https://www.acgov.org/treasurer/,seed,"surplus funds,excess proceeds",false,true,,Example seed entry: downloader fetches seed_url and any linked documents
+CA,Los Angeles,https://ttc.lacounty.gov/,crawl,"surplus,excess proceeds,unclaimed funds",false,false,,crawl mode: follow keyword pages up to max_depth before harvesting document links
+CA,Sacramento,https://sample-county.example.gov/tax/sale-surplus,seed,,false,false,,Leave enabled=false to disable a source without deleting it
