@@ -23,7 +23,7 @@ BACKOFF_BASE = 2.0            # exponential backoff base (2s, 4s, 8s, ...)
 BACKOFF_MAX = 60.0            # backoff ceiling
 CRAWL_MAX_DEPTH = int(os.environ.get("SURPLUS_CRAWL_MAX_DEPTH", 2))
 MAX_PAGES_PER_SOURCE = int(os.environ.get("SURPLUS_MAX_PAGES_PER_SOURCE", 200))
-WORKERS = int(os.environ.get("SURPLUS_WORKERS", 6))  # concurrent county workers
+WORKERS = int(os.environ.get("SURPLUS_WORKERS", 3))  # concurrent county workers
 
 USER_AGENTS = [
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36",

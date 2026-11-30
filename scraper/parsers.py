@@ -410,6 +410,12 @@ def _pdf_ocr(path: Path) -> list[dict[str, str]]:
     except ImportError as exc:
         logger.warning("OCR dependencies missing (%s); skipping %s", exc, path.name)
         return []
+    try:
+        pytesseract.get_tesseract_version()
+    except Exception:
+        logger.warning("tesseract binary not available; skipping OCR for %s",
+                       path.name)
+        return []
     rows: list[dict[str, str]] = []
     try:
         with fitz.open(path) as pdf:
@@ -417,6 +423,7 @@ def _pdf_ocr(path: Path) -> list[dict[str, str]]:
                 pix = page.get_pixmap(dpi=config.OCR_DPI)
                 image = Image.open(BytesIO(pix.tobytes("png")))
                 text = pytesseract.image_to_string(image)
+                del image, pix
                 rows.extend(_positional_rows(
                     [ln.strip() for ln in text.splitlines() if ln.strip()]))
     except Exception as exc:  # noqa: BLE001

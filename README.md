@@ -136,7 +136,21 @@ and fully empty rows are dropped before dedup.
   (4 attempts by default; `MAX_RETRIES`).
 - Rotating User-Agent header per request.
 - Interrupted runs resume: unchanged files (304 / matching SHA-256) are
-  skipped, so re-running is cheap and idempotent.
+  skipped, so re-running is cheap and idempotent. Checkpoint keys are scoped
+  per county (`county::url`), so counties sharing a document URL are parsed
+  independently.
+
+### Performance tuning (env vars)
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `SURPLUS_WORKERS` | `3` | Counties processed concurrently. Raise for faster scans; lower if memory-constrained (PDF parsing is the peak consumer). |
+| `SURPLUS_CRAWL_MAX_DEPTH` | `2` | Link-follow depth per county site. |
+| `SURPLUS_MAX_PAGES_PER_SOURCE` | `200` | Crawl budget per county. |
+| `SURPLUS_DATA_DIR` | `data` | Root for raw downloads, checkpoint, and outputs. |
+
+Counties run in parallel with 3 workers by default; the database is written
+only from the main thread, keeping SQLite safe without extra locking.
 
 ## Tests
 
