@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import random
+import threading
 import time
 import urllib.robotparser
 from dataclasses import asdict, dataclass
@@ -51,48 +52,68 @@ class FetchResult:
 
 
 class Checkpoint:
-    """Persistent per-URL state enabling resume + change detection."""
+    """Persistent per-URL state enabling resume + change detection.
+
+    Thread-safe: workers update concurrently during parallel runs.
+    """
 
     def __init__(self, path: Path = config.CHECKPOINT_PATH) -> None:
         self.path = path
         self.state: dict[str, dict] = {}
+        self._lock = threading.Lock()
         if path.exists():
             self.state = json.loads(path.read_text(encoding="utf-8"))
         path.parent.mkdir(parents=True, exist_ok=True)
 
     def get(self, url: str) -> dict:
-        return self.state.get(url, {})
+        with self._lock:
+            return dict(self.state.get(url, {}))
 
     def update(self, url: str, **fields) -> None:
-        self.state.setdefault(url, {}).update(fields)
-        self.path.write_text(json.dumps(self.state, indent=2), encoding="utf-8")
+        with self._lock:
+            self.state.setdefault(url, {}).update(fields)
+            tmp = self.path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(self.state, indent=2), encoding="utf-8")
+            tmp.replace(self.path)
 
 
 class Downloader:
+    """Thread-safe when used concurrently: sessions are per-thread, while the
+    rate limiter, robots cache, and checkpoint are shared (and locked)."""
+
     def __init__(self, session: requests.Session | None = None,
                  checkpoint: Checkpoint | None = None) -> None:
-        self.session = session or requests.Session()
+        self._local = threading.local()
+        if session is not None:
+            self._local.session = session
         self.checkpoint = checkpoint or Checkpoint()
         self.rate_limiter = DomainRateLimiter()
         self._robots: dict[str, urllib.robotparser.RobotFileParser | None] = {}
+        self._robots_lock = threading.Lock()
+
+    @property
+    def session(self) -> requests.Session:
+        if not hasattr(self._local, "session"):
+            self._local.session = requests.Session()
+        return self._local.session
 
     # --- robots.txt -----------------------------------------------------------
     def _allowed(self, url: str) -> bool:
         domain = urlsplit(url).netloc.lower()
-        if domain not in self._robots:
-            rp = urllib.robotparser.RobotFileParser()
-            robots_url = f"{urlsplit(url).scheme}://{domain}/robots.txt"
-            try:
-                rp.read = None  # avoid attribute confusion; fetch via session
-                resp = self.session.get(
-                    robots_url, timeout=config.REQUEST_TIMEOUT,
-                    headers=self._headers(),
-                )
-                rp.parse(resp.text.splitlines() if resp.status_code == 200 else [])
-            except requests.RequestException as exc:
-                logger.warning("robots.txt fetch failed for %s: %s", domain, exc)
-                rp.parse([])  # fail open only if we could not read robots at all
-            self._robots[domain] = rp
+        with self._robots_lock:
+            if domain not in self._robots:
+                rp = urllib.robotparser.RobotFileParser()
+                robots_url = f"{urlsplit(url).scheme}://{domain}/robots.txt"
+                try:
+                    resp = self.session.get(
+                        robots_url, timeout=config.REQUEST_TIMEOUT,
+                        headers=self._headers(),
+                    )
+                    rp.parse(resp.text.splitlines() if resp.status_code == 200 else [])
+                except requests.RequestException as exc:
+                    logger.warning("robots.txt fetch failed for %s: %s", domain, exc)
+                    rp.parse([])  # fail open only if we could not read robots at all
+                self._robots[domain] = rp
         rp = self._robots[domain]
         allowed = rp.can_fetch(config.USER_AGENTS[0], url)
         if not allowed:
@@ -111,6 +132,12 @@ class Downloader:
         return headers
 
     # --- fetch ----------------------------------------------------------------
+    @staticmethod
+    def _key(url: str, county: str = "") -> str:
+        """Checkpoint key. County-scoped so a shared URL (state portal, common
+        form) downloaded for one county is not treated as 'unchanged' for all."""
+        return f"{county.lower()}::{url}" if county else url
+
     def fetch_html(self, url: str) -> tuple[str, str] | None:
         """Fetch a page as text (used by discovery). Returns
         (final_url, html) after redirects, or None on failure."""
@@ -130,7 +157,8 @@ class Downloader:
             result = self._fetch_with_retries(url, "document", county=county)
         except Exception as exc:  # noqa: BLE001 - downloader never raises to callers
             logger.error("Download failed %s: %s", url, exc)
-            self.checkpoint.update(url, last_status="error", last_error=str(exc))
+            self.checkpoint.update(self._key(url, county),
+                                   last_status="error", last_error=str(exc))
             return FetchResult(url, 0, None, None, changed=False, error=str(exc))
         if result is None:
             return FetchResult(url, 0, None, None, changed=False, error="unreachable")
@@ -138,7 +166,8 @@ class Downloader:
 
     def _fetch_with_retries(self, url: str, kind: str, county: str = ""):
         domain = urlsplit(url).netloc.lower()
-        prev = self.checkpoint.get(url)
+        key = self._key(url, county) if kind == "document" else url
+        prev = self.checkpoint.get(key)
         extra_headers = {}
         if prev.get("etag"):
             extra_headers["If-None-Match"] = prev["etag"]
@@ -186,7 +215,7 @@ class Downloader:
             local.parent.mkdir(parents=True, exist_ok=True)
             local.write_bytes(content)
             self.checkpoint.update(
-                url, last_status="ok", sha256=digest, local_path=str(local),
+                key, last_status="ok", sha256=digest, local_path=str(local),
                 etag=resp.headers.get("ETag"),
                 last_modified=resp.headers.get("Last-Modified"),
                 content_type=resp.headers.get("Content-Type", ""),

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -54,15 +55,14 @@ def _store_records(raw_records: list[dict], source, conn, totals: dict,
     known_keys |= {record_key(r) for r in records}
 
 
-def _parse_seed_page(source, downloader, conn, totals: dict,
-                     known_keys: set, high_value: float) -> None:
+def _seed_page_records(source, downloader, totals: dict) -> list[dict]:
     """Many counties publish the surplus list as an HTML table on the page
     itself rather than as a downloadable file; parse the seed page too."""
     if discovery.DOC_EXT_RE.search(source.seed_url):
-        return
+        return []
     page = downloader.fetch_html(source.seed_url)
     if not page:
-        return
+        return []
     final_url, html = page
     local = config.RAW_DIR / safe_filename(source.county) / "seed_page.html"
     local.parent.mkdir(parents=True, exist_ok=True)
@@ -72,16 +72,51 @@ def _parse_seed_page(source, downloader, conn, totals: dict,
     except Exception as exc:  # noqa: BLE001 - a broken page must not stop the run
         totals["failures"] += 1
         storage.log_failure(source.seed_url, str(local), str(exc))
-        return
+        return []
     if not raw_rows:
-        return
+        return []
     logger.info("[%s/%s] seed page yielded %d raw rows", source.state,
                 source.county, len(raw_rows))
-    _store_records(
-        normalize_rows(raw_rows, source_url=final_url, county=source.county,
-                       state=source.state),
-        source, conn, totals, known_keys, high_value,
-    )
+    return normalize_rows(raw_rows, source_url=final_url,
+                          county=source.county, state=source.state)
+
+
+def _process_source(source, downloader, checkpoint, totals: dict) -> list[dict]:
+    """Discover, download, and parse one county. Runs in a worker thread.
+    Storage/alerting happen in the main thread."""
+    records: list[dict] = []
+
+    def fetch_html(url: str, _src=source):
+        if _src.js_render:
+            rendered = discovery.fetch_rendered(url)
+            if rendered:
+                return rendered
+        return downloader.fetch_html(url)
+
+    for doc_url in discovery.discover(source, fetch_html):
+        result = downloader.fetch_document(doc_url, source.county)
+        if not result.local_path:
+            totals["failures"] += 1
+            storage.log_failure(doc_url, "", result.error or "download_failed")
+            continue
+        if not result.changed:
+            logger.info("[%s/%s] skipping unchanged: %s", source.state,
+                        source.county, doc_url)
+            continue
+        totals["files"] += 1
+        file_last_updated = checkpoint.get(doc_url).get("last_modified") or ""
+        try:
+            raw_rows = parsers.parse_any(result.local_path)
+        except ValueError as exc:
+            totals["failures"] += 1
+            storage.log_failure(doc_url, result.local_path, str(exc))
+            continue
+        records.extend(normalize_rows(
+            raw_rows, source_url=doc_url, county=source.county,
+            state=source.state, file_last_updated=file_last_updated))
+
+    records.extend(_seed_page_records(source, downloader, totals))
+    return records
 
 
 def run(sources_path: str, incremental: bool = True,
@@ -100,45 +135,25 @@ def run(sources_path: str, incremental: bool = True,
         }
 
     totals = {"records": 0, "new": 0, "updated": 0, "failures": 0, "files": 0}
+    sources = discovery.load_sources(sources_path)
 
-    for source in discovery.load_sources(sources_path):
-        logger.info("=== %s / %s (%s) ===", source.state, source.county, source.mode)
-
-        def fetch_html(url: str, _src=source) -> str | None:
-            if _src.js_render:
-                rendered = discovery.fetch_rendered(url)
-                if rendered:
-                    return rendered
-            return downloader.fetch_html(url)
-
-        for doc_url in discovery.discover(source, fetch_html):
-            result = downloader.fetch_document(doc_url, source.county)
-            if not result.local_path:
-                totals["failures"] += 1
-                storage.log_failure(doc_url, "", result.error or "download_failed")
-                continue
-            if not result.changed:
-                logger.info("Skipping unchanged file: %s", doc_url)
-                continue
-            totals["files"] += 1
-
-            file_last_updated = checkpoint.get(doc_url).get("last_modified") or ""
+    with ThreadPoolExecutor(max_workers=config.WORKERS) as pool:
+        futures = {
+            pool.submit(_process_source, source, downloader, checkpoint, totals):
+            source for source in sources
+        }
+        for future in as_completed(futures):
+            source = futures[future]
             try:
-                raw_rows = parsers.parse_any(result.local_path)
-            except ValueError as exc:
-                totals["failures"] += 1
-                storage.log_failure(doc_url, result.local_path, str(exc))
+                records = future.result()
+            except Exception as exc:  # noqa: BLE001 - one county must not kill the run
+                logger.error("[%s/%s] worker failed: %s", source.state,
+                             source.county, exc)
                 continue
-
-            _store_records(
-                normalize_rows(raw_rows, source_url=doc_url, county=source.county,
-                               state=source.state,
-                               file_last_updated=file_last_updated),
-                source, conn, totals, known_keys, high_value,
-            )
-
-        _parse_seed_page(source, downloader, conn, totals, known_keys,
-                         high_value)
+            totals["failures"] = totals.get("failures", 0)
+            _store_records(records, source, conn, totals, known_keys, high_value)
+            logger.info("=== %s / %s done: +%d records (run totals: %s) ===",
+                        source.state, source.county, len(records), totals)
 
     storage.export_csv(conn)
     conn.close()
