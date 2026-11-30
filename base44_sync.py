@@ -207,8 +207,38 @@ def _coerce(v, ptype):
     return v
 
 
+def _fetch_counties(app_id: str, headers: dict) -> dict:
+    """Load County rows as {(state_lower, name_lower): record} for linking."""
+    import requests
+
+    counties: dict[tuple[str, str], dict] = {}
+    cursor = None
+    while True:
+        params = {"limit": 1000, "fields": "slug,name,state"}
+        if cursor:
+            params["cursor"] = cursor
+        resp = requests.get(f"{API_BASE}/{app_id}/entities/County/v2/list",
+                            params=params, headers=headers, timeout=60)
+        if resp.status_code != 200:
+            print(f"  warning: could not load County rows for linking "
+                  f"(HTTP {resp.status_code})")
+            return counties
+        payload = resp.json()
+        for c in payload.get("items") or []:
+            k = (str(c.get("state", "")).lower(), str(c.get("name", "")).lower())
+            counties[k] = c
+        if not payload.get("has_more"):
+            break
+        cursor = payload.get("next_cursor")
+        if not cursor:
+            break
+    return counties
+
+
 def push(records: list[dict], entity: str, dry_run: bool,
-         field_map: dict[str, str] | None = None, limit: int | None = None) -> None:
+         field_map: dict[str, str] | None = None, limit: int | None = None,
+         set_fields: dict[str, str] | None = None,
+         link_counties: bool = False) -> None:
     import requests
 
     app_id, token = _auth()
@@ -232,8 +262,14 @@ def push(records: list[dict], entity: str, dry_run: bool,
                 required = es.get("required") or []
                 break
 
+    counties: dict[tuple[str, str], dict] = {}
+    if link_counties:
+        counties = _fetch_counties(app_id, headers)
+        print(f"  county link table: {len(counties)} County rows loaded")
+
     prepared: list[tuple[str, dict]] = []
     skipped = 0
+    unlinked = 0
     for r in records:
         key = str(r.get("external_key", ""))
         mapped = {field_map.get(k, k): v for k, v in r.items()}
@@ -245,6 +281,22 @@ def push(records: list[dict], entity: str, dry_run: bool,
             if v is None or v == "":
                 continue
             clean[k] = v
+        for k, v in (set_fields or {}).items():
+            prop = schema_props.get(k)
+            ptype = prop.get("type") if isinstance(prop, dict) else prop
+            v = _coerce(v, ptype)
+            if v is not None and v != "":
+                clean[k] = v
+        if link_counties:
+            c = counties.get((str(r.get("state", "")).lower(),
+                              str(r.get("county", "")).lower()))
+            if c:
+                if c.get("id"):
+                    clean.setdefault("county_id", c["id"])
+                if c.get("slug"):
+                    clean.setdefault("county_slug", c["slug"])
+            else:
+                unlinked += 1
         missing = [f for f in required if f not in clean]
         if missing:
             skipped += 1
@@ -254,6 +306,9 @@ def push(records: list[dict], entity: str, dry_run: bool,
         prepared.append((key, clean))
     if skipped:
         print(f"  skipped {skipped} record(s) missing required fields")
+    if unlinked:
+        print(f"  note: {unlinked} record(s) had no matching County row "
+              "(county_id/county_slug left empty)")
 
     # Existing keys -> update instead of create (no duplicate re-imports).
     # v2/list is cursor-based: limit + cursor, response = items/next_cursor/has_more.
@@ -345,6 +400,12 @@ def main() -> None:
                              "(to match an existing entity's schema)")
     parser.add_argument("--limit", type=int, default=None,
                         help="push only the first N records (test run)")
+    parser.add_argument("--set", default="",
+                        help="constant fields for every record: field=value,... "
+                             "(e.g. status=new,source=tax_sale_scraper)")
+    parser.add_argument("--link-counties", action="store_true",
+                        help="resolve county_id/county_slug from the app's "
+                             "County entity (state+county name match)")
     parser.add_argument("--db", default="data/out/surplus_records.sqlite3")
     args = parser.parse_args()
 
@@ -371,8 +432,15 @@ def main() -> None:
             src, _, dst = pair.strip().partition("=")
             if src and dst:
                 field_map[src] = dst
+    set_fields = {}
+    if args.set:
+        for pair in args.set.split(","):
+            k, _, v = pair.strip().partition("=")
+            if k:
+                set_fields[k] = v
     push(records, args.entity, dry_run=not args.push, field_map=field_map,
-         limit=args.limit)
+         limit=args.limit, set_fields=set_fields,
+         link_counties=args.link_counties)
 
 
 if __name__ == "__main__":

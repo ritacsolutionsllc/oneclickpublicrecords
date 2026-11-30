@@ -105,6 +105,41 @@ What appears in the app immediately: all scraped records, with `is_high_value`
 already computed (surplus ≥ $25,000 by default; change
 `HIGH_VALUE_THRESHOLD` in `scraper/config.py`).
 
+### Syncing into the app's own entities (recommended for OneClickSurplusFunds)
+
+If the app already has its own surplus model (`SurplusLead`), push directly
+into it with field renames, constant pipeline fields, and county linking:
+
+```powershell
+.venv\Scripts\python base44_sync.py --push --entity SurplusLead --from-db ^
+  --field-map "county=county_name,case_or_parcel_id=parcel_id,property_address=property_addr,external_key=dedupe_hash" ^
+  --set "status=new,source=tax_sale_scraper" ^
+  --link-counties
+```
+
+- `--set "field=value,..."` stamps constant fields on every record (useful
+  for pipeline fields like `status`/`source`).
+- `--link-counties` loads the app's `County` entity and fills `county_id` and
+  `county_slug` on each record by matching state + county name, so leads join
+  to county pages. Records with no matching County row are pushed anyway with
+  those fields empty, and a count is reported.
+- Records missing the entity's required fields are skipped (with reasons),
+  never fail the batch.
+
+### GitHub snapshot backup
+
+`github_snapshot.py` commits a dated copy of the CSV output to a **private**
+repo (surplus records contain owner names — never snapshot to a public repo):
+
+```powershell
+.venv\Scripts\python github_snapshot.py --extra data\out\forms_catalog.csv
+```
+
+Defaults to `ritacsolutionsllc/oneclicksurplusfunds` under `data/snapshots/`.
+Requires git auth for that repo on the machine (the same one the Base44
+export uses). Snapshotting is independent of the API sync — it is a backup,
+not the integration path.
+
 ---
 
 ## Part 4 — Keep it fresh (Task Scheduler)
