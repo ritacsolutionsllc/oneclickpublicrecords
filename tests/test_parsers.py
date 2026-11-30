@@ -55,6 +55,40 @@ def test_parse_pdf_native_text(sample_pdf):
     assert "45,000.00" in joined
 
 
+def test_parse_pdf_column_layout_from_word_coordinates(tmp_path):
+    fitz = pytest.importorskip("pymupdf")
+    path = tmp_path / "excess.pdf"
+    doc = fitz.open()
+    page = doc.new_page()
+    header = [("Item Number", 30), ("Parcel Number", 95),
+              ("Previous Owner", 200), ("Excess Proceeds", 330)]
+    for text, x in header:
+        page.insert_text((x, 80), text, fontsize=9)
+    data = [("1", 30), ("0123-456-000", 95), ("DOE, JANE TR", 200),
+            ("$ 12,345.67", 330)]
+    for text, x in data:
+        page.insert_text((x, 100), text, fontsize=9)
+    doc.save(path)
+    rows = parsers.parse_pdf(path)
+    assert rows, "expected reconstructed rows from column-layout PDF"
+    from scraper.normalizer import map_headers
+
+    mapped = map_headers(rows[0])
+    assert mapped["case_or_parcel_id"] == "1"
+    assert "DOE" in mapped["owner_name"]
+    assert normalize_amount(mapped["surplus_amount"]) == 12345.67
+
+
+def test_normalize_row_requires_subject():
+    from scraper.normalizer import map_headers, normalize_row
+
+    assert normalize_row(map_headers({"Excess Proceeds": "$ 443,933.15"}),
+                         "u", "c", "s") is None
+    assert normalize_row(map_headers({"Excess Proceeds": "$ 443,933.15",
+                                      "Previous Owner": "DOE JANE"}),
+                         "u", "c", "s") is not None
+
+
 def test_parse_any_rejects_unsupported(tmp_path):
     bad = tmp_path / "file.xyz"
     bad.write_text("nope")

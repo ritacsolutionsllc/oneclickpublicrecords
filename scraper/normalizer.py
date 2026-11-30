@@ -25,10 +25,10 @@ FIELD_ALIASES = {
     "case_or_parcel_id": [
         "case", "casenumber", "case_no", "case_number", "parcel", "parcelid",
         "parcelnumber", "apn", "ain", "accountnumber", "taxsale", "sale",
-        "certificate", "itemnumber", "item", "id",
+        "certificate", "itemnumber", "item", "id", "defaultnumber",
     ],
-    "owner_name": ["owner", "ownername", "recordowner", "defendant", "taxpayer",
-                   "trustor", "name"],
+    "owner_name": ["owner", "ownername", "recordowner", "previousowner",
+                   "defendant", "taxpayer", "trustor", "name"],
     "property_address": [
         "address", "propertyaddress", "situs", "situsaddress", "location",
         "propertylocation", "streetaddress",
@@ -117,7 +117,8 @@ def normalize_row(mapped: dict[str, str], source_url: str, county: str, state: s
     case_id = mapped.get("case_or_parcel_id", "")
     amount_raw = mapped.get("surplus_amount", "")
     amount = normalize_amount(amount_raw)
-    if not case_id and amount is None:
+    has_subject = case_id or mapped.get("owner_name") or mapped.get("property_address")
+    if not has_subject or (not case_id and amount is None):
         return None
 
     return {
