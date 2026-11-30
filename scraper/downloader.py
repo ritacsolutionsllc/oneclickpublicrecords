@@ -47,6 +47,7 @@ class FetchResult:
     changed: bool          # True when new content was (re)written to disk
     error: str | None = None
     content: bytes | None = None   # populated for HTML page fetches
+    final_url: str | None = None   # URL after redirects
 
 
 class Checkpoint:
@@ -110,12 +111,16 @@ class Downloader:
         return headers
 
     # --- fetch ----------------------------------------------------------------
-    def fetch_html(self, url: str) -> str | None:
-        """Fetch a page as text (used by discovery). None on failure."""
+    def fetch_html(self, url: str) -> tuple[str, str] | None:
+        """Fetch a page as text (used by discovery). Returns
+        (final_url, html) after redirects, or None on failure."""
         if not self._allowed(url):
             return None
         result = self._fetch_with_retries(url, "html")
-        return result.content.decode("utf-8", errors="replace") if result else None
+        if result is None or result.content is None:
+            return None
+        return (result.final_url or result.url,
+                result.content.decode("utf-8", errors="replace"))
 
     def fetch_document(self, url: str, county: str) -> FetchResult:
         """Download a document with caching/change detection. Never raises."""
@@ -168,7 +173,8 @@ class Downloader:
             if kind == "html":
                 self.checkpoint.update(url, last_status="ok", sha256=digest)
                 return FetchResult(url, resp.status_code, None, digest,
-                                   changed=True, content=content)
+                                   changed=True, content=content,
+                                   final_url=str(resp.url))
 
             if prev.get("sha256") == digest and prev.get("local_path") and \
                     Path(prev["local_path"]).exists():

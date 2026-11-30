@@ -23,17 +23,18 @@ from bs4 import BeautifulSoup
 
 try:
     from . import config
-    from .utils import domain_of, get_logger
+    from .utils import domain_of, get_logger, registrable_domain
 except ImportError:  # pragma: no cover
     import config
-    from utils import domain_of, get_logger
+    from utils import domain_of, get_logger, registrable_domain
 
 logger = get_logger(__name__)
 
 DOC_EXT_RE = re.compile(
     r"\.(pdf|xlsx?|csv|docx?)(?:[?#].*)?$", re.IGNORECASE
 )
-DEFAULT_KEYWORDS = ["surplus", "excess proceeds", "unclaimed", "tax sale"]
+DEFAULT_KEYWORDS = ["surplus", "excess proceeds", "unclaimed", "tax sale",
+                    "tax defaulted", "auction"]
 
 
 @dataclass
@@ -84,8 +85,8 @@ def load_sources(path: str | None = None) -> list[Source]:
     return sources
 
 
-def fetch_rendered(url: str) -> str | None:
-    """Render a JS-heavy page with Playwright; return page HTML or None."""
+def fetch_rendered(url: str) -> tuple[str, str] | None:
+    """Render a JS-heavy page with Playwright; return (final_url, html) or None."""
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:
@@ -97,8 +98,9 @@ def fetch_rendered(url: str) -> str | None:
             page = browser.new_page(user_agent=config.USER_AGENTS[0])
             page.goto(url, wait_until="networkidle", timeout=45_000)
             html = page.content()
+            final_url = page.url
             browser.close()
-            return html
+            return (final_url, html)
     except Exception as exc:  # noqa: BLE001 - rendering failures fall back to HTML
         logger.warning("Playwright render failed for %s: %s", url, exc)
         return None
@@ -110,17 +112,23 @@ def keyword_match(url: str, text: str, keywords: list[str]) -> bool:
 
 
 def harvest_links(html: str, base_url: str, source: Source) -> tuple[list[str], list[str]]:
-    """Split links into (document_urls, internal_page_urls)."""
+    """Split links into (document_urls, internal_page_urls).
+
+    Links are kept when they resolve to the source's registrable domain OR
+    the registrable domain of the page they were found on, so redirects to
+    subdomains (www.foo.gov -> treasurer.foo.gov) do not discard results.
+    """
     soup = BeautifulSoup(html, "lxml")
     selectors = source.css_selectors()
     anchors = soup.select(", ".join(selectors)) if selectors else soup.find_all("a")
+    allowed = {registrable_domain(source.domain), registrable_domain(base_url)}
     docs, pages = [], []
     for a in anchors:
         href = (a.get("href") or "").strip()
         if not href or href.startswith(("mailto:", "tel:", "javascript:")):
             continue
         absolute = urljoin(base_url, href)
-        if urlsplit(absolute).netloc.lower() != source.domain:
+        if registrable_domain(urlsplit(absolute).netloc) not in allowed:
             continue
         link_text = a.get_text(" ", strip=True)
         if DOC_EXT_RE.search(absolute):
@@ -142,22 +150,34 @@ def _dedupe(items: list[str]) -> list[str]:
 def discover(source: Source, fetch_html) -> Iterator[str]:
     """Yield candidate document URLs for one source.
 
-    ``fetch_html`` is a callable(url) -> str | None injected by the caller
-    (the downloader's polite fetch), keeping this module HTTP-agnostic.
+    ``fetch_html`` is a callable(url) -> (final_url, html) | None injected by
+    the caller (the downloader's polite fetch), keeping this module
+    HTTP-agnostic. A seed_url that points directly at a document (PDF/XLSX/
+    CSV/DOCX) is yielded as-is without fetching.
     """
+    if DOC_EXT_RE.search(source.seed_url):
+        yield source.seed_url
+        return
+
     visited: set[str] = set()
     frontier: list[tuple[str, int]] = [(source.seed_url, 0)]
     doc_count = 0
+    fetched = failed = 0
 
     while frontier and doc_count < config.MAX_PAGES_PER_SOURCE:
         url, depth = frontier.pop(0)
         if url in visited:
             continue
         visited.add(url)
-        html = fetch_html(url)
-        if not html:
+        fetched_page = fetch_html(url)
+        if not fetched_page:
+            failed += 1
+            logger.warning("[%s/%s] could not fetch page %s", source.state,
+                           source.county, url)
             continue
-        docs, pages = harvest_links(html, url, source)
+        final_url, html = fetched_page
+        fetched += 1
+        docs, pages = harvest_links(html, final_url, source)
         for d in docs:
             doc_count += 1
             yield d
@@ -166,4 +186,11 @@ def discover(source: Source, fetch_html) -> Iterator[str]:
                 if p not in visited:
                     frontier.append((p, depth + 1))
 
-    logger.info("[%s/%s] discovered %d documents", source.state, source.county, doc_count)
+    logger.info("[%s/%s] discovered %d documents (pages fetched: %d, failed: %d)",
+                source.state, source.county, doc_count, fetched, failed)
+    if doc_count == 0 and fetched > 0:
+        logger.warning(
+            "[%s/%s] no documents found; try mode=crawl with broader keywords, "
+            "a more specific seed_url, js_render=true for JS portals, or "
+            "css_overrides to target the listing container", source.state,
+            source.county)

@@ -39,6 +39,14 @@ def domain_of(url: str) -> str:
     return urlsplit(url).netloc.lower()
 
 
+def registrable_domain(host: str) -> str:
+    """Last two labels of a host so subdomains count as the same site
+    (e.g. www.acgov.org and treasurer.acgov.org -> acgov.org)."""
+    host = host.lower().strip(".")
+    labels = host.split(".") if host else []
+    return ".".join(labels[-2:]) if len(labels) >= 2 else host
+
+
 class DomainRateLimiter:
     """Enforce a minimum delay between requests to the same domain (thread-safe)."""
 
