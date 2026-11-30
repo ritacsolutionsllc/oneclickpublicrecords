@@ -34,6 +34,7 @@ USER_AGENTS = [
 # --- Parsing -----------------------------------------------------------------
 PDF_TEXT_MIN_CHARS = 25       # below this a PDF page is considered scanned
 OCR_DPI = 200                 # rasterization resolution for OCR fallback
+TESSERACT_CMD = os.environ.get("SURPLUS_TESSERACT_CMD", "")  # e.g. C:/Program Files/Tesseract-OCR/tesseract.exe
 
 # --- Output / alerts ---------------------------------------------------------
 # Deduplication key (order matters); see normalizer.record_key().

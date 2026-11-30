@@ -45,6 +45,29 @@ brew install tesseract                      # macOS
 playwright install chromium
 ```
 
+### Windows (PowerShell)
+
+```powershell
+py -m venv .venv
+.venv\Scripts\pip install -r requirements.txt
+.venv\Scripts\python -m pytest tests\ -q          # sanity check
+
+# OCR binary: winget install UB-Mannheim.TesseractOCR
+# (default installer path is picked up from PATH automatically; otherwise point
+# the scraper at tesseract.exe explicitly — forward slashes are fine)
+$env:SURPLUS_TESSERACT_CMD = "C:/Program Files/Tesseract-OCR/tesseract.exe"
+
+# Optional, for JS-rendered county portals:
+.venv\Scripts\playwright install chromium
+
+# Example: demo across California and Texas
+$env:SURPLUS_WORKERS = "4"
+.venv\Scripts\python -m scraper.main --state CA --state TX
+```
+
+Runs are incremental and resumable — interrupt (Ctrl+C) and re-run the same
+command to pick up where it left off.
+
 ## Nationwide bootstrap (all 3,143 US counties)
 
 `sources.csv` ships pre-generated for every county in `us_counties_list.xlsx`:

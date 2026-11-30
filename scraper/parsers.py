@@ -410,6 +410,8 @@ def _pdf_ocr(path: Path) -> list[dict[str, str]]:
     except ImportError as exc:
         logger.warning("OCR dependencies missing (%s); skipping %s", exc, path.name)
         return []
+    if config.TESSERACT_CMD:
+        pytesseract.pytesseract.tesseract_cmd = config.TESSERACT_CMD
     try:
         pytesseract.get_tesseract_version()
     except Exception:
