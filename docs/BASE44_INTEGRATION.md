@@ -158,5 +158,16 @@ counties cost seconds; the sync then pushes only new/changed records.
 - **Duplicates appearing** → you imported the same CSV via chat *and* the API;
   chat import doesn't set `external_key`. Delete those rows (Data → table →
   delete) and rely on the sync script only.
+- **400 on `/v2/list`** → old script version sent `offset`, which the
+  cursor-based endpoint doesn't accept. `git pull` to get the current script
+  (it paginates with `cursor`/`has_more`), then retry.
+- **Syncing into your app's own entities** → if your app already has a
+  surplus-lead entity (e.g. `SurplusLead`), you can push straight into it and
+  rename fields to match its schema instead of creating parallel entities:
+  ```
+  python base44_sync.py --push --entity SurplusLead --from-db \
+      --field-map "case_or_parcel_id=parcel_id,surplus_amount=amount,property_address=address,claim_deadline=deadline_date,external_key=dedupe_hash"
+  ```
+  Check exact field names with `--list-entities` first.
 - **Sync slow on first run** → first push creates every record; later runs
   only push deltas.

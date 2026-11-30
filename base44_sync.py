@@ -12,6 +12,12 @@ Typical flow (entities must exist before pushing records):
     python base44_sync.py --push --entity FormDoc --from-csv data/out/forms_catalog.csv \
         --key-fields state,doc_url
 
+To sync into an existing app entity instead (rename fields to match its
+schema), e.g. an app with its own SurplusLead entity:
+
+    python base44_sync.py --push --entity SurplusLead --from-db \
+        --field-map "case_or_parcel_id=parcel_id,surplus_amount=amount,property_address=address,claim_deadline=deadline_date,external_key=dedupe_hash"
+
 Environment:
     BASE44_APP_ID    app id from the Base44 dashboard URL
     BASE44_TOKEN     personal access token (full_access for --ensure-entities / --push)
@@ -169,19 +175,27 @@ def records_from_csv(csv_path: Path, key_fields: list[str]) -> list[dict]:
     return rows
 
 
-def push(records: list[dict], entity: str, dry_run: bool) -> None:
+def push(records: list[dict], entity: str, dry_run: bool,
+         field_map: dict[str, str] | None = None) -> None:
     import requests
 
     app_id, token = _auth()
     base = f"{API_BASE}/{app_id}/entities/{entity}"
     headers = _headers(token)
+    field_map = field_map or {}
+
+    def mapped(r: dict) -> dict:
+        return {field_map.get(k, k): v for k, v in r.items()}
 
     # Existing keys -> update instead of create (no duplicate re-imports).
+    # v2/list is cursor-based: limit + cursor, response = items/next_cursor/has_more.
     existing: dict[str, str] = {}
-    offset = 0
+    cursor = None
     while True:
-        resp = requests.get(f"{base}/v2/list",
-                            params={"offset": offset, "limit": BATCH},
+        params = {"limit": BATCH}
+        if cursor:
+            params["cursor"] = cursor
+        resp = requests.get(f"{base}/v2/list", params=params,
                             headers=headers, timeout=60)
         if resp.status_code == 404:
             sys.exit(
@@ -194,18 +208,22 @@ def push(records: list[dict], entity: str, dry_run: bool) -> None:
                 f"  python base44_sync.py --ensure-entities        (auto-create {entity})\n"
                 "or create it in the builder chat (docs/BASE44_INTEGRATION.md Part 1.1), "
                 "then retry this command.")
-        resp.raise_for_status()
+        if resp.status_code != 200:
+            _die_http(resp, "Listing existing records failed. If this is a 400, "
+                            "update to the latest base44_sync.py (git pull).")
         payload = resp.json()
-        data = payload.get("data", payload if isinstance(payload, list) else [])
+        data = payload.get("items") or []
         for rec in data:
             if rec.get("external_key"):
                 existing[rec["external_key"]] = rec.get("id", "")
-        if len(data) < BATCH:
+        if not payload.get("has_more"):
             break
-        offset += BATCH
+        cursor = payload.get("next_cursor")
+        if not cursor:
+            break
 
-    to_create = [r for r in records if r["external_key"] not in existing]
-    to_update = [dict(r, id=existing[r["external_key"]])
+    to_create = [mapped(r) for r in records if r["external_key"] not in existing]
+    to_update = [dict(mapped(r), entity_id=existing[r["external_key"]])
                  for r in records if r["external_key"] in existing]
     print(f"{entity}: {len(records)} records -> {len(to_create)} create, "
           f"{len(to_update)} update")
@@ -221,14 +239,19 @@ def push(records: list[dict], entity: str, dry_run: bool) -> None:
         if resp.status_code == 404:
             sys.exit(f"HTTP 404 creating records in {entity}: {resp.text[:300]}\n"
                      "Run --ensure-entities first.")
-        resp.raise_for_status()
+        if resp.status_code != 200 and resp.status_code != 201:
+            _die_http(resp, "Bulk create failed — every record is validated before "
+                            "any is written, so a bad field value rejects the whole "
+                            "batch. The response body above names the problem.")
         print(f"  created {i + len(chunk)}/{len(to_create)}")
-    for i in range(0, len(to_update), BATCH):
-        chunk = to_update[i:i + BATCH]
-        resp = requests.put(f"{base}/bulk", json=chunk,
-                            headers=headers, timeout=120)
-        resp.raise_for_status()
-        print(f"  updated {i + len(chunk)}/{len(to_update)}")
+    for n, r in enumerate(to_update, 1):
+        entity_id = r.pop("entity_id")
+        resp = requests.put(f"{base}/{entity_id}", json=r,
+                            headers=headers, timeout=60)
+        if resp.status_code not in (200, 201):
+            _die_http(resp, "Update failed.")
+        if n % 50 == 0 or n == len(to_update):
+            print(f"  updated {n}/{len(to_update)}")
 
 
 def main() -> None:
@@ -246,6 +269,9 @@ def main() -> None:
     parser.add_argument("--from-csv", help="sync from a CSV file")
     parser.add_argument("--key-fields", default="state,doc_url",
                         help="comma-separated CSV fields forming external_key")
+    parser.add_argument("--field-map", default="",
+                        help="rename fields before push: src=dst,src=dst "
+                             "(to match an existing entity's schema)")
     parser.add_argument("--db", default="data/out/surplus_records.sqlite3")
     args = parser.parse_args()
 
@@ -266,7 +292,13 @@ def main() -> None:
                                    [f.strip() for f in args.key_fields.split(",")])
     else:
         sys.exit("Choose --from-db or --from-csv <path>.")
-    push(records, args.entity, dry_run=not args.push)
+    field_map = {}
+    if args.field_map:
+        for pair in args.field_map.split(","):
+            src, _, dst = pair.strip().partition("=")
+            if src and dst:
+                field_map[src] = dst
+    push(records, args.entity, dry_run=not args.push, field_map=field_map)
 
 
 if __name__ == "__main__":
