@@ -177,6 +177,36 @@ def records_from_csv(csv_path: Path, key_fields: list[str]) -> list[dict]:
     return rows
 
 
+def _coerce(v, ptype):
+    """Coerce a value to the entity schema's declared property type."""
+    if ptype in ("number", "integer"):
+        if isinstance(v, bool):
+            return None
+        if isinstance(v, (int, float)):
+            return v
+        if isinstance(v, str):
+            s = v.replace("$", "").replace(",", "").strip()
+            if not s:
+                return None
+            try:
+                return float(s) if ptype == "number" else int(float(s))
+            except ValueError:
+                return None
+        return None
+    if ptype == "boolean":
+        if isinstance(v, bool):
+            return v
+        if isinstance(v, str):
+            return v.strip().lower() in ("true", "1", "yes", "y")
+        return None
+    if ptype == "string":
+        if v is None:
+            return None
+        s = str(v).strip()
+        return s or None
+    return v
+
+
 def push(records: list[dict], entity: str, dry_run: bool,
          field_map: dict[str, str] | None = None, limit: int | None = None) -> None:
     import requests
@@ -189,8 +219,41 @@ def push(records: list[dict], entity: str, dry_run: bool,
         records = records[:limit]
         print(f"--limit {limit}: pushing only the first {limit} record(s)")
 
-    def mapped(r: dict) -> dict:
-        return {field_map.get(k, k): v for k, v in r.items()}
+    # Target entity's schema -> coerce values and enforce required fields.
+    schema_props: dict = {}
+    required: list[str] = []
+    resp = requests.get(f"{API_BASE}/{app_id}/entity-schemas",
+                        headers=headers, timeout=60)
+    if resp.status_code == 200:
+        for s in resp.json().get("schemas", []):
+            if s.get("entity_name") == entity:
+                es = s.get("entity_schema") or {}
+                schema_props = es.get("properties") or {}
+                required = es.get("required") or []
+                break
+
+    prepared: list[tuple[str, dict]] = []
+    skipped = 0
+    for r in records:
+        key = str(r.get("external_key", ""))
+        mapped = {field_map.get(k, k): v for k, v in r.items()}
+        clean: dict = {}
+        for k, v in mapped.items():
+            prop = schema_props.get(k)
+            ptype = prop.get("type") if isinstance(prop, dict) else prop
+            v = _coerce(v, ptype)
+            if v is None or v == "":
+                continue
+            clean[k] = v
+        missing = [f for f in required if f not in clean]
+        if missing:
+            skipped += 1
+            if skipped <= 3:
+                print(f"  skipped (missing required {missing}): {key}")
+            continue
+        prepared.append((key, clean))
+    if skipped:
+        print(f"  skipped {skipped} record(s) missing required fields")
 
     # Existing keys -> update instead of create (no duplicate re-imports).
     # v2/list is cursor-based: limit + cursor, response = items/next_cursor/has_more.
@@ -227,14 +290,15 @@ def push(records: list[dict], entity: str, dry_run: bool,
         if not cursor:
             break
 
-    to_create = [mapped(r) for r in records if r["external_key"] not in existing]
-    to_update = [dict(mapped(r), entity_id=existing[r["external_key"]])
-                 for r in records if r["external_key"] in existing]
-    print(f"{entity}: {len(records)} records -> {len(to_create)} create, "
+    to_create = [clean for key, clean in prepared if key not in existing]
+    to_update = [dict(clean, entity_id=existing[key])
+                 for key, clean in prepared if key in existing]
+    print(f"{entity}: {len(prepared)} records -> {len(to_create)} create, "
           f"{len(to_update)} update")
     if dry_run:
-        for r in to_create[:5]:
-            print("  would create:", r["external_key"])
+        for _, clean in to_create[:5]:
+            print("  would create:", clean.get("dedupe_hash")
+                  or clean.get("external_key") or clean.get("id", "?"))
         return
 
     for i in range(0, len(to_create), BATCH):
