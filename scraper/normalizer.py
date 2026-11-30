@@ -27,16 +27,19 @@ FIELD_ALIASES = {
         "parcelnumber", "apn", "ain", "accountnumber", "taxsale", "sale",
         "certificate", "itemnumber", "item", "id",
     ],
-    "owner_name": ["owner", "ownername", "recordowner", "defendant", "taxpayer", "name"],
+    "owner_name": ["owner", "ownername", "recordowner", "defendant", "taxpayer",
+                   "trustor", "name"],
     "property_address": [
         "address", "propertyaddress", "situs", "situsaddress", "location",
         "propertylocation", "streetaddress",
     ],
-    "sale_date": ["saledate", "dateofsale", "auctiondate", "taxsaledate"],
+    "sale_date": ["saledate", "dateofsale", "auctiondate", "taxsaledate",
+                  "depositdate"],
     "surplus_amount": [
         "surplus", "surplusamount", "surplusfunds", "excess", "excessproceeds",
-        "excessamount", "excessfunds", "amount", "overbid", "overbidamount",
-        "overage", "availableamount", "balance", "value",
+        "excessamount", "excessfunds", "amount", "depositamount",
+        "overbid", "overbidamount", "overage", "availableamount", "balance",
+        "currentbalance", "value",
     ],
     "claim_deadline": [
         "deadline", "claimdeadline", "claimby", "filingdeadline",

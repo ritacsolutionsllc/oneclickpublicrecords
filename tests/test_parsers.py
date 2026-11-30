@@ -103,6 +103,19 @@ def test_normalize_row_drops_summary_and_empty():
                         "http://x", "Alameda", "CA") is None
 
 
+def test_normalize_row_mohave_style_excess_list():
+    rec = normalize_row(
+        map_headers({"Case Number": "2024-02336", "Trustor": "ROBERT C. GINGRICH",
+                     "Deposit Date": "12/30/2024",
+                     "Deposit Amount": "$77,786.38",
+                     "Current Balance": "$25,928.80"}),
+        "https://www.mohave.gov/excess/", "Mohave", "AZ")
+    assert rec["case_or_parcel_id"] == "2024-02336"
+    assert rec["owner_name"] == "ROBERT C. GINGRICH"
+    assert rec["sale_date"] == "2024-12-30"
+    assert rec["surplus_amount"] == 77786.38
+
+
 def test_normalize_row_full_record(sample_html):
     rows = parsers.parse_html(sample_html)
     records = normalize_rows(rows, "http://example.gov/list", "Alameda", "CA")

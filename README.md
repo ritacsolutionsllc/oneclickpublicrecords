@@ -18,8 +18,10 @@ surplus-scraper/
 │   ├── normalizer.py        # schema mapping, dates, currency, dedupe, flags
 │   ├── storage.py           # SQLite upserts, CSV export, failed-file log
 │   ├── main.py              # pipeline orchestration
+│   ├── bootstrap.py         # nationwide sources.csv generator (all US counties)
 │   └── utils.py             # logging, hashing, per-domain rate limiter
-├── sources.csv              # seed list of target sources (template included)
+├── us_counties_list.xlsx    # all 3,143 Census counties (scope for bootstrap)
+├── sources.csv              # seed list of target sources (generated, editable)
 ├── tests/                   # pytest unit tests with generated sample data
 ├── requirements.txt
 └── data/                    # runtime output (gitignored): raw/, out/, checkpoint.json
@@ -43,14 +45,41 @@ brew install tesseract                      # macOS
 playwright install chromium
 ```
 
+## Nationwide bootstrap (all 3,143 US counties)
+
+`sources.csv` ships pre-generated for every county in `us_counties_list.xlsx`:
+3,041 counties are seeded from a community-maintained registry of county
+government sites (best available: direct excess-proceeds page → tax-sale page →
+treasurer page → county homepage in crawl mode); 102 counties have no known
+site and ship disabled with empty `seed_url`.
+
+```bash
+# Regenerate sources.csv (downloads the latest registry, cached in data/)
+python -m scraper.bootstrap --refresh
+
+# Check ALL counties — the first run is long, but it is resumable and
+# skips unchanged files on every subsequent run
+python -m scraper.main
+
+# Or work state-by-state / county-by-county
+python -m scraper.main --state TX --state AZ
+python -m scraper.main --county Mohave --county Harris
+```
+
+The per-county seed choice is recorded in the `notes` column. The listing
+page itself is parsed in addition to linked documents (counties like Mohave
+publish the excess-proceeds list as an HTML table on the page). Hand-tuned
+entries live in the `OVERRIDES` dict in `scraper/bootstrap.py` and survive
+generation.
+
 ## Configuring targets: `sources.csv`
 
 One row per source; set `enabled=false` to disable without deleting.
 
 | Column | Meaning |
 |---|---|
-| `state`, `county` | Identifiers used in the output schema and dedup key |
-| `seed_url` | Starting page (list of surplus listings, treasurer/TC home, etc.) |
+| `state`, `county`, `fips` | Identifiers used in the output schema and dedup key |
+| `seed_url` | Starting page: direct surplus list, treasurer page, or county home |
 | `mode` | `seed` = harvest document links from the seed page; `crawl` = follow keyword-matching internal pages first |
 | `keywords` | Comma-separated keywords for `crawl` mode (defaults: surplus, excess proceeds, unclaimed, tax sale) |
 | `js_render` | `true` to render the page with Playwright (JS portals) |
@@ -63,8 +92,8 @@ One row per source; set `enabled=false` to disable without deleting.
 # Incremental run (default: skips unchanged files, flags new records)
 python -m scraper.main
 
-# Point at a different source list, one county only, custom high-value alert
-python -m scraper.main --sources sources.csv --county Alameda --high-value 50000
+# Point at a different source list, filter by state/county, custom alert
+python -m scraper.main --sources sources.csv --state CA --county Alameda --high-value 50000
 
 # Full refresh: re-parse even unchanged files
 python -m scraper.main --full

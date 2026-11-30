@@ -23,7 +23,7 @@ try:
     from . import config, discovery, parsers, storage
     from .downloader import Checkpoint, Downloader
     from .normalizer import dedupe, enrich_flags, normalize_rows, record_key
-    from .utils import get_logger
+    from .utils import get_logger, safe_filename
 except ImportError:  # pragma: no cover
     import config
     import discovery
@@ -31,9 +31,57 @@ except ImportError:  # pragma: no cover
     import storage
     from downloader import Checkpoint, Downloader
     from normalizer import dedupe, enrich_flags, normalize_rows, record_key
-    from utils import get_logger
+    from utils import get_logger, safe_filename
 
 logger = get_logger(__name__)
+
+
+def _store_records(raw_records: list[dict], source, conn, totals: dict,
+                   known_keys: set, high_value: float,
+                   file_last_updated: str = "") -> None:
+    records = dedupe(raw_records)
+    enrich_flags(records, known_keys, high_value)
+    counts = storage.upsert_records(conn, records)
+    totals["records"] += len(records)
+    totals["new"] += counts["new"]
+    totals["updated"] += counts["updated"]
+    for rec in records:
+        if rec["is_new"] and rec["is_high_value"]:
+            logger.warning("NEW HIGH-VALUE: %s %s %s $%.2f %s",
+                           rec["state"], rec["county"],
+                           rec["case_or_parcel_id"], rec["surplus_amount"],
+                           rec["source_url"])
+    known_keys |= {record_key(r) for r in records}
+
+
+def _parse_seed_page(source, downloader, conn, totals: dict,
+                     known_keys: set, high_value: float) -> None:
+    """Many counties publish the surplus list as an HTML table on the page
+    itself rather than as a downloadable file; parse the seed page too."""
+    if discovery.DOC_EXT_RE.search(source.seed_url):
+        return
+    page = downloader.fetch_html(source.seed_url)
+    if not page:
+        return
+    final_url, html = page
+    local = config.RAW_DIR / safe_filename(source.county) / "seed_page.html"
+    local.parent.mkdir(parents=True, exist_ok=True)
+    local.write_text(html, encoding="utf-8")
+    try:
+        raw_rows = parsers.parse_html(local)
+    except Exception as exc:  # noqa: BLE001 - a broken page must not stop the run
+        totals["failures"] += 1
+        storage.log_failure(source.seed_url, str(local), str(exc))
+        return
+    if not raw_rows:
+        return
+    logger.info("[%s/%s] seed page yielded %d raw rows", source.state,
+                source.county, len(raw_rows))
+    _store_records(
+        normalize_rows(raw_rows, source_url=final_url, county=source.county,
+                       state=source.state),
+        source, conn, totals, known_keys, high_value,
+    )
 
 
 def run(sources_path: str, incremental: bool = True,
@@ -82,24 +130,15 @@ def run(sources_path: str, incremental: bool = True,
                 storage.log_failure(doc_url, result.local_path, str(exc))
                 continue
 
-            records = normalize_rows(
-                raw_rows, source_url=doc_url, county=source.county,
-                state=source.state, file_last_updated=file_last_updated,
+            _store_records(
+                normalize_rows(raw_rows, source_url=doc_url, county=source.county,
+                               state=source.state,
+                               file_last_updated=file_last_updated),
+                source, conn, totals, known_keys, high_value,
             )
-            records = dedupe(records)
-            enrich_flags(records, known_keys, high_value)
-            counts = storage.upsert_records(conn, records)
-            totals["records"] += len(records)
-            totals["new"] += counts["new"]
-            totals["updated"] += counts["updated"]
 
-            for rec in records:
-                if rec["is_new"] and rec["is_high_value"]:
-                    logger.warning("NEW HIGH-VALUE: %s %s %s $%.2f %s",
-                                   rec["state"], rec["county"],
-                                   rec["case_or_parcel_id"], rec["surplus_amount"],
-                                   rec["source_url"])
-            known_keys |= {record_key(r) for r in records}
+        _parse_seed_page(source, downloader, conn, totals, known_keys,
+                         high_value)
 
     storage.export_csv(conn)
     conn.close()
@@ -116,14 +155,17 @@ def main(argv: list[str] | None = None) -> int:
                     help="Path to the seed sources CSV")
     ap.add_argument("--county", action="append",
                     help="Limit run to one or more counties (repeatable)")
+    ap.add_argument("--state", action="append",
+                    help="Limit run to one or more state abbreviations (repeatable)")
     ap.add_argument("--full", action="store_true",
                     help="Re-scrape even unchanged files (default: incremental)")
     ap.add_argument("--high-value", type=float, default=config.HIGH_VALUE_THRESHOLD,
                     help="USD threshold for high-value alerts")
     args = ap.parse_args(argv)
 
-    if args.county:
-        args.sources = _filter_sources(args.sources, args.county)
+    if args.county or args.state:
+        args.sources = _filter_sources(args.sources, args.county or [],
+                                       args.state or [])
 
     started = datetime.now(timezone.utc)
     totals = run(args.sources, incremental=not args.full, high_value=args.high_value)
@@ -132,19 +174,26 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
-def _filter_sources(sources_path: str, counties: list[str]) -> str:
+def _filter_sources(sources_path: str, counties: list[str],
+                    states: list[str]) -> str:
     """Write a filtered temp CSV for this run and return its path."""
     import csv as _csv
 
-    wanted = {c.lower() for c in counties}
+    wanted_counties = {c.lower() for c in counties}
+    wanted_states = {s.lower() for s in states}
     rows = list(_csv.DictReader(open(sources_path, newline="", encoding="utf-8-sig")))
     fields = rows[0].keys() if rows else []
-    filtered = [r for r in rows if r.get("county", "").lower() in wanted]
+    filtered = [
+        r for r in rows
+        if r.get("county", "").lower() in wanted_counties
+        or r.get("state", "").lower() in wanted_states
+    ]
     tmp = Path(sources_path).with_suffix(".filtered.csv")
     with open(tmp, "w", newline="", encoding="utf-8") as fh:
         writer = _csv.DictWriter(fh, fieldnames=fields)
         writer.writeheader()
         writer.writerows(filtered)
+    logger.info("Filtered sources: %d of %d rows", len(filtered), len(rows))
     return str(tmp)
 
 

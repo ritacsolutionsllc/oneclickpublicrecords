@@ -42,6 +42,7 @@ class Source:
     state: str
     county: str
     seed_url: str
+    fips: str = ""
     mode: str = "seed"
     keywords: list[str] = field(default_factory=list)
     js_render: bool = False
@@ -58,12 +59,18 @@ class Source:
 
 
 def load_sources(path: str | None = None) -> list[Source]:
-    """Load enabled sources from the seed CSV."""
+    """Load enabled sources with a known seed URL from the seed CSV."""
     path = path or str(config.PROJECT_ROOT / "sources.csv")
     sources: list[Source] = []
+    skipped_no_seed = skipped_disabled = 0
     with open(path, newline="", encoding="utf-8-sig") as fh:
         for row in csv.DictReader(fh):
             if str(row.get("enabled", "")).strip().lower() not in ("true", "1", "yes"):
+                skipped_disabled += 1
+                continue
+            seed_url = (row.get("seed_url") or "").strip()
+            if not seed_url:
+                skipped_no_seed += 1
                 continue
             keywords = [
                 k.strip().lower()
@@ -74,14 +81,16 @@ def load_sources(path: str | None = None) -> list[Source]:
                 Source(
                     state=row["state"].strip(),
                     county=row["county"].strip(),
-                    seed_url=row["seed_url"].strip(),
+                    seed_url=seed_url,
+                    fips=(row.get("fips") or "").strip(),
                     mode=(row.get("mode") or "seed").strip().lower(),
                     keywords=keywords or DEFAULT_KEYWORDS,
                     js_render=str(row.get("js_render", "")).lower() in ("true", "1", "yes"),
                     css_overrides=row.get("css_overrides") or "",
                 )
             )
-    logger.info("Loaded %d enabled sources from %s", len(sources), path)
+    logger.info("Loaded %d enabled sources from %s (disabled: %d, no seed URL: %d)",
+                len(sources), path, skipped_disabled, skipped_no_seed)
     return sources
 
 
