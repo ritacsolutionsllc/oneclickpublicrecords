@@ -207,11 +207,46 @@ def _coerce(v, ptype):
     return v
 
 
-def _fetch_counties(app_id: str, headers: dict) -> dict:
-    """Load County rows as {(state_lower, name_lower): record} for linking."""
+US_STATE_NAMES = {
+    "alabama": "AL", "alaska": "AK", "arizona": "AZ", "arkansas": "AR",
+    "california": "CA", "colorado": "CO", "connecticut": "CT",
+    "delaware": "DE", "florida": "FL", "georgia": "GA", "hawaii": "HI",
+    "idaho": "ID", "illinois": "IL", "indiana": "IN", "iowa": "IA",
+    "kansas": "KS", "kentucky": "KY", "louisiana": "LA", "maine": "ME",
+    "maryland": "MD", "massachusetts": "MA", "michigan": "MI",
+    "minnesota": "MN", "mississippi": "MS", "missouri": "MO",
+    "montana": "MT", "nebraska": "NE", "nevada": "NV",
+    "new hampshire": "NH", "new jersey": "NJ", "new mexico": "NM",
+    "new york": "NY", "north carolina": "NC", "north dakota": "ND",
+    "ohio": "OH", "oklahoma": "OK", "oregon": "OR", "pennsylvania": "PA",
+    "rhode island": "RI", "south carolina": "SC", "south dakota": "SD",
+    "tennessee": "TN", "texas": "TX", "utah": "UT", "vermont": "VT",
+    "virginia": "VA", "washington": "WA", "west virginia": "WV",
+    "wisconsin": "WI", "wyoming": "WY", "district of columbia": "DC",
+}
+
+
+US_STATE_ABBR = {v: k for k, v in US_STATE_NAMES.items()}
+
+
+def _state_variants(state: str) -> set[str]:
+    s = state.strip().lower()
+    if not s:
+        return {""}
+    variants = {s}
+    if s in US_STATE_NAMES:
+        variants.add(US_STATE_NAMES[s])
+    if s.upper() in US_STATE_ABBR:
+        variants.add(US_STATE_ABBR[s.upper()])
+    return variants
+
+
+def _fetch_counties(app_id: str, headers: dict) -> tuple[dict, dict]:
+    """Load County rows as ({(state, name): rec}, {slug: rec})."""
     import requests
 
-    counties: dict[tuple[str, str], dict] = {}
+    by_key: dict[tuple[str, str], dict] = {}
+    by_slug: dict[str, dict] = {}
     cursor = None
     while True:
         params = {"limit": 1000, "fields": "slug,name,state"}
@@ -222,17 +257,40 @@ def _fetch_counties(app_id: str, headers: dict) -> dict:
         if resp.status_code != 200:
             print(f"  warning: could not load County rows for linking "
                   f"(HTTP {resp.status_code})")
-            return counties
+            return by_key, by_slug
         payload = resp.json()
         for c in payload.get("items") or []:
-            k = (str(c.get("state", "")).lower(), str(c.get("name", "")).lower())
-            counties[k] = c
+            name = str(c.get("name", "")).strip().lower()
+            for s in _state_variants(str(c.get("state", ""))):
+                by_key[(s, name)] = c
+            slug = str(c.get("slug", "")).strip().lower()
+            if slug:
+                by_slug[slug] = c
         if not payload.get("has_more"):
             break
         cursor = payload.get("next_cursor")
         if not cursor:
             break
-    return counties
+    return by_key, by_slug
+
+
+def _match_county(by_key: dict, by_slug: dict, state: str, county: str) -> dict | None:
+    name = str(county).strip().lower()
+    if not name:
+        return None
+    for s in _state_variants(state):
+        c = by_key.get((s, name))
+        if c:
+            return c
+    slug = name.replace(" ", "-")
+    c = by_slug.get(slug)
+    if c:
+        return c
+    for s in sorted(_state_variants(state), key=len, reverse=True):
+        c = by_slug.get(f"{slug}-{s.lower()}")
+        if c:
+            return c
+    return None
 
 
 def push(records: list[dict], entity: str, dry_run: bool,
@@ -262,10 +320,10 @@ def push(records: list[dict], entity: str, dry_run: bool,
                 required = es.get("required") or []
                 break
 
-    counties: dict[tuple[str, str], dict] = {}
+    county_key, county_slug_idx = ({}, {})
     if link_counties:
-        counties = _fetch_counties(app_id, headers)
-        print(f"  county link table: {len(counties)} County rows loaded")
+        county_key, county_slug_idx = _fetch_counties(app_id, headers)
+        print(f"  county link table: {len(county_key)} County rows loaded")
 
     prepared: list[tuple[str, dict]] = []
     skipped = 0
@@ -287,22 +345,25 @@ def push(records: list[dict], entity: str, dry_run: bool,
             v = _coerce(v, ptype)
             if v is not None and v != "":
                 clean[k] = v
+        matched = True
         if link_counties:
-            c = counties.get((str(r.get("state", "")).lower(),
-                              str(r.get("county", "")).lower()))
+            c = _match_county(county_key, county_slug_idx,
+                              str(r.get("state", "")), str(r.get("county", "")))
             if c:
                 if c.get("id"):
                     clean.setdefault("county_id", c["id"])
                 if c.get("slug"):
                     clean.setdefault("county_slug", c["slug"])
             else:
-                unlinked += 1
+                matched = False
         missing = [f for f in required if f not in clean]
         if missing:
             skipped += 1
             if skipped <= 3:
                 print(f"  skipped (missing required {missing}): {key}")
             continue
+        if not matched:
+            unlinked += 1
         prepared.append((key, clean))
     if skipped:
         print(f"  skipped {skipped} record(s) missing required fields")

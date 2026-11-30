@@ -42,6 +42,9 @@ def main() -> None:
     ap.add_argument("--extra", action="append", default=[],
                     help="additional files to include (repeatable)")
     ap.add_argument("--message", default="")
+    ap.add_argument("--git-name", default="ritacsolutionsllc")
+    ap.add_argument("--git-email",
+                    default="ritacsolutionsllc@users.noreply.github.com")
     args = ap.parse_args()
 
     stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d")
@@ -56,6 +59,8 @@ def main() -> None:
         work = Path(tmp) / "repo"
         run(["git", "clone", "--depth", "1",
              f"https://github.com/{args.repo}.git", str(work)])
+        run(["git", "-C", str(work), "config", "user.name", args.git_name])
+        run(["git", "-C", str(work), "config", "user.email", args.git_email])
         dest = work / args.dest
         dest.mkdir(parents=True, exist_ok=True)
         for _stem, path in files:
