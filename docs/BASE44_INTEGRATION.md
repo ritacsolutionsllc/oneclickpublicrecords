@@ -1,67 +1,156 @@
-# Integrating the scraper with Base44
+# Integrating the scraper with Base44 — full step-by-step
 
-[Base44](https://www.base44.com) is the app builder behind the
-oneclickpublicrecords front end. It has no external-database connector —
-apps store data in Base44's own managed database ("entities") — so integration
-is about **moving scraper output into entities** and keeping it fresh. Three
-workable patterns, in order of recommendation.
+[Base44](https://www.base44.com) apps store data in Base44's managed database
+("entities") and expose a documented **Apps API** for reading/writing them.
+Base44 has no external-database connector, so the integration is:
 
-## Recommended: periodic sync via the Base44 Apps API
-
-Base44 documents a REST API for every app (open the app → **Dashboard → API
-page** → create a personal access token; code samples there cover the exact
-current endpoints). This repo ships **`base44_sync.py`**, which:
-
-1. reads `data/out/surplus_records.sqlite3` (or any catalog CSV),
-2. computes an `external_key` (the dedup key: state + county + case/parcel +
-   amount — so re-syncs update instead of duplicating),
-3. lists existing records from the app, then bulk-creates the new ones and
-   bulk-updates the changed ones.
-
-```powershell
-$env:BASE44_APP_ID = "<app id from dashboard URL>"
-$env:BASE44_TOKEN  = "<personal access token, full_access>"
-python base44_sync.py --entity SurplusRecord --from-db          # dry-run
-python base44_sync.py --push --entity SurplusRecord --from-db   # write
-python base44_sync.py --push --entity FormDoc --from-csv data/out/forms_catalog.csv --key-fields state,doc_url
+```
+scraper (Python, your PC)  --Apps API-->  Base44 entities  -->  your app UI
 ```
 
-**In the app**, create entities matching the scraper schema:
+The repo ships **`base44_sync.py`** which does the moving. Two entities carry
+everything: `SurplusRecord` (scraped surplus/excess records) and `FormDoc`
+(state claim/POA forms catalog).
 
-- `SurplusRecord`: state, county, case_or_parcel_id, owner_name,
-  property_address, sale_date, surplus_amount, claim_deadline, source_url,
-  file_last_updated, scraped_at, is_high_value (Yes/No), external_key
-- `FormDoc`: state, program_office, form_name, doc_url, page_url,
-  matched_keyword, local_path, sha256, scraped_at, external_key
+---
 
-Ask the Base44 builder to create these entities, then import the CSV once via
-the AI chat (≤10 MB per file — the full 3,000-county seed fits), and run
-`base44_sync.py` after each scrape (cron / Task Scheduler) for freshness.
+## Part 1 — One-time setup inside Base44 (~10 minutes)
 
-## Pattern B: app fetches a public JSON/CSV feed
+### 1.1 Create the entities
 
-Publish the dataset as JSON from this repo (GitHub raw URL or GitHub Pages)
-and have the app fetch it — Base44 supports fetching public URLs from
-**backend functions**, and JSON/XLSX files can also be imported by pasting
-their public link into the builder chat.
+Open your app in Base44. In the builder chat, paste this prompt:
 
-- Zero-token integration; good for read-only display of the county list and
-  forms catalog (these are public data anyway).
-- The surplus-records dataset is **customer-sensitive** (owner names) — do not
-  publish it publicly. Use this pattern only for the county registry and the
-  forms catalog, or gate the records behind the API pattern.
+> Create two entities for me.
+>
+> 1. **SurplusRecord** with fields: state (text), county (text),
+>    case_or_parcel_id (text), owner_name (text), property_address (text),
+>    sale_date (text), surplus_amount (number), claim_deadline (text),
+>    source_url (text), file_last_updated (text), scraped_at (text),
+>    is_high_value (Yes/No), external_key (text, unique identifier for sync).
+>
+> 2. **FormDoc** with fields: state (text), program_office (text),
+>    form_name (text), doc_url (text), page_url (text), matched_keyword
+>    (text), file_ext (text), local_path (text), sha256 (text), scraped_at
+>    (text), external_key (text).
+>
+> Then build a simple SurplusRecord list page: search box for owner name and
+> county, filter by state, sort by surplus_amount descending, and highlight
+> rows where is_high_value is true.
 
-## Pattern C: Base44 calls this repo's pipeline (inbound)
+You can adjust the UI however you like later; the field names above are what
+the sync script sends, so keep them.
 
-Run the scraper on a small server (or GitHub Actions schedule) and have a
-Base44 **backend function** call a small webhook endpoint that returns
-incremental records (new since last cursor, filtered by `is_high_value`).
-Useful when you want the app to trigger a scrape on demand.
+### 1.2 Create an API access token
 
-## Data-safety notes
+1. App editor → **Dashboard** (left sidebar) → **API** page.
+2. Click **Create access token** and choose **full_access** (needed to write
+   records).
+3. Copy the token immediately — it is shown once. Treat it like a password:
+   never paste it into the builder chat, a ticket, or a repo.
+4. From the same page, note your **app id** — it appears in the API code
+   samples (`/api/apps/{app_id}/...`) and in your app's URL.
 
-- Never paste the Base44 token into the builder chat or commit it — env var only.
-- Surplus records contain personal data; keep the Base44 app's row-level
-  security on (`rls`) so users only see records they are authorized to view.
-- The scraper's dedup key is the natural upsert key for Base44 too — keep
-  `external_key` on every entity row so syncs stay idempotent.
+### 1.3 (Optional) initial bulk import
+
+For a first load you can either let `base44_sync.py` push everything (Part 3),
+or import once through the builder chat: upload
+`data/out/surplus_records.csv` (≤10 MB) and ask it to import into
+`SurplusRecord`, then run the sync script anyway to fill `external_key`.
+
+---
+
+## Part 2 — Configure the machine that runs the scraper
+
+On your Windows PC (PowerShell), set the credentials as **user** environment
+variables so they survive reboots:
+
+```powershell
+setx BASE44_APP_ID "<app id>"
+setx BASE44_TOKEN  "<access token>"
+```
+
+Close and reopen the terminal, then verify:
+
+```powershell
+echo $env:BASE44_APP_ID
+```
+
+`base44_sync.py` reads only these two variables — nothing is written to disk
+or git. (`.gitignore` already covers all runtime output.)
+
+---
+
+## Part 3 — Sync the data
+
+From the repo root (`C:\Users\ritac\oneclickpublicrecords`):
+
+```powershell
+# 1. Dry-run: shows what WOULD be created/updated. Writes nothing.
+.venv\Scripts\python base44_sync.py --entity SurplusRecord --from-db
+
+# 2. Push for real (bulk-create new, bulk-update changed):
+.venv\Scripts\python base44_sync.py --push --entity SurplusRecord --from-db
+
+# 3. Push the forms catalog (from the forms scraper output):
+.venv\Scripts\python base44_sync.py --push --entity FormDoc --from-csv data\out\forms_catalog.csv --key-fields state,doc_url
+```
+
+How it stays idempotent: every record carries `external_key` — for surplus
+records it is the scraper's dedup key (`state|county|case_or_parcel_id|surplus_amount`),
+for forms `state|doc_url`. Before writing, the script pages through the app's
+existing records and turns repeats into updates instead of duplicates.
+Re-running after every scrape is therefore always safe.
+
+What appears in the app immediately: all scraped records, with `is_high_value`
+already computed (surplus ≥ $25,000 by default; change
+`HIGH_VALUE_THRESHOLD` in `scraper/config.py`).
+
+---
+
+## Part 4 — Keep it fresh (Task Scheduler)
+
+Run the scraper nightly, then sync:
+
+```powershell
+schtasks /create /tn "OneClickPublicRecords" /sc daily /st 03:00 /tr ^
+ "cmd /c cd /d C:\Users\ritac\oneclickpublicrecords && .venv\Scripts\python -m scraper.main --state CA --state TX >> data\out\cron.log 2>&1 && .venv\Scripts\python base44_sync.py --push --entity SurplusRecord --from-db >> data\out\cron.log 2>&1 && .venv\Scripts\python base44_sync.py --push --entity FormDoc --from-csv data\out\forms_catalog.csv --key-fields state,doc_url >> data\out\cron.log 2>&1"
+```
+
+The scraper itself is incremental (SHA-256/ETag checkpoint), so unchanged
+counties cost seconds; the sync then pushes only new/changed records.
+
+---
+
+## Part 5 — In-app usage tips
+
+- **Alerts page**: filter `is_high_value = true` and `scraped_at` in the last
+  7 days — that is your new high-value leads list.
+- **County detail page**: link each record's `source_url` straight to the
+  county document, and cross-reference `FormDoc` by state for the claim
+  package (claim form, POA policy — see `forms/POA_GUIDE.md`).
+- **Security**: surplus records contain owner names. Keep the entities'
+  row-level security (rls) on so only signed-in users read them — the sync
+  script writes with a full-access token and bypasses rls, which is exactly
+  what you want.
+
+---
+
+## Alternative patterns (when to deviate)
+
+| Pattern | Use when | How |
+| --- | --- | --- |
+| **Public JSON feed** | Display-only county registry / forms catalog, no tokens | Publish JSON to GitHub raw/Pages; a Base44 backend function fetches the public URL. **Never** publish surplus records this way (personal data). |
+| **Inbound webhook** | You want the app to trigger a scrape on demand | Expose a small HTTP endpoint (e.g., GitHub Action on `repository_dispatch`) that runs the scraper and returns incremental records; call it from a Base44 backend function. |
+| **CSV chat import only** | One-time prototypes | Upload CSV in builder chat (≤10 MB). No updates afterwards — chat import appends and duplicates. Not for production. |
+
+## Troubleshooting
+
+- **401 on sync** → token missing/expired; recreate on the API page, re-set
+  `BASE44_TOKEN`.
+- **404 on `/entities/...`** → entity name mismatch; names are case-sensitive
+  (`SurplusRecord`, not `surplusrecords`).
+- **Duplicates appearing** → you imported the same CSV via chat *and* the API;
+  chat import doesn't set `external_key`. Delete those rows (Data → table →
+  delete) and rely on the sync script only.
+- **Sync slow on first run** → first push creates every record; later runs
+  only push deltas.
