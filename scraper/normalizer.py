@@ -99,27 +99,38 @@ def normalize_amount(value: str) -> float | None:
     return -amount if negative else amount
 
 
+def skip_reason(mapped: dict[str, str]) -> str | None:
+    """Why a raw row cannot become a record, or None when it can."""
+    mapped = {k: str(v).strip() for k, v in mapped.items() if str(v).strip()}
+    if not mapped:
+        return "empty row"
+    if any(SUMMARY_ROW_RE.match(v) for v in mapped.values()):
+        return "summary/total row"
+    case_id = mapped.get("case_or_parcel_id", "")
+    amount_raw = mapped.get("surplus_amount", "")
+    amount = normalize_amount(amount_raw)
+    if amount_raw and amount is None:
+        return f"unparseable money value: {amount_raw!r}"
+    has_subject = case_id or mapped.get("owner_name") or mapped.get("property_address")
+    if not has_subject:
+        return "no case id, owner, or address"
+    if not case_id and amount is None:
+        return "neither case id nor amount"
+    return None
+
+
 def normalize_row(mapped: dict[str, str], source_url: str, county: str, state: str,
                   file_last_updated: str | None = None,
                   scraped_at: str | None = None) -> dict | None:
     """Build one canonical record; None when the row is unusable
-    (summary/total rows, empty rows, or rows with neither ID nor amount)."""
+    (summary/total rows, empty rows, unparseable money, or rows with neither
+    ID nor amount)."""
     mapped = {k: str(v).strip() for k, v in mapped.items() if str(v).strip()}
-    if not mapped:
-        return None
-
-    first_value = next(iter(mapped.values()), "")
-    if SUMMARY_ROW_RE.match(first_value) or any(
-        SUMMARY_ROW_RE.match(v) for v in mapped.values()
-    ):
+    if skip_reason(mapped):
         return None
 
     case_id = mapped.get("case_or_parcel_id", "")
-    amount_raw = mapped.get("surplus_amount", "")
-    amount = normalize_amount(amount_raw)
-    has_subject = case_id or mapped.get("owner_name") or mapped.get("property_address")
-    if not has_subject or (not case_id and amount is None):
-        return None
+    amount = normalize_amount(mapped.get("surplus_amount", ""))
 
     return {
         "state": state,
@@ -164,11 +175,26 @@ def enrich_flags(records: list[dict], known_keys: set[tuple],
 
 def normalize_rows(raw_rows: list[dict[str, str]], source_url: str, county: str,
                    state: str, file_last_updated: str | None = None) -> list[dict]:
-    """Map + clean a batch of raw parser rows into canonical records."""
+    """Map + clean a batch of raw parser rows into canonical records.
+    Rows that cannot be cleaned are skipped and the skips are logged with
+    their reasons (per-row at DEBUG, aggregated at INFO)."""
+    from collections import Counter
+
     records = []
+    reasons: Counter[str] = Counter()
     for raw in raw_rows:
-        rec = normalize_row(map_headers(raw), source_url, county, state,
+        mapped = map_headers(raw)
+        reason = skip_reason(mapped)
+        if reason:
+            reasons[reason.split(":")[0]] += 1
+            logger.debug("[%s/%s] skipped row (%s): %r", state, county,
+                         reason, raw)
+            continue
+        rec = normalize_row(mapped, source_url, county, state,
                             file_last_updated)
         if rec:
             records.append(rec)
+    for reason, count in reasons.most_common():
+        logger.info("[%s/%s] skipped %d row(s): %s", state, county, count,
+                    reason)
     return records

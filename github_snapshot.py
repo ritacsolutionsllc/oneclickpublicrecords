@@ -45,6 +45,8 @@ def main() -> None:
     ap.add_argument("--git-name", default="ritacsolutionsllc")
     ap.add_argument("--git-email",
                     default="ritacsolutionsllc@users.noreply.github.com")
+    ap.add_argument("--dry-run", action="store_true",
+                    help="verify inputs and print the plan; no clone/commit/push")
     args = ap.parse_args()
 
     stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d")
@@ -54,6 +56,12 @@ def main() -> None:
     if missing:
         sys.exit(f"Missing files (run the scraper / forms scraper first): "
                  f"{', '.join(missing)}")
+
+    if args.dry_run:
+        print(f"Would snapshot to {args.repo} -> {args.dest}/:")
+        for _stem, path in files:
+            print(f"  {args.dest}/{stamp}-{path.name}  ({path.stat().st_size} bytes)")
+        return
 
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp) / "repo"

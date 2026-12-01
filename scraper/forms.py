@@ -85,7 +85,8 @@ def match_form_links(html: str, page_url: str, allowed_domain: str) -> list[dict
 
 
 def run(states: list[str] | None = None, download: bool = False,
-        reference: str | Path = FORMS_REFERENCE) -> list[dict]:
+        reference: str | Path = FORMS_REFERENCE,
+        dry_run: bool = False) -> list[dict]:
     rows = load_reference(reference)
     if states:
         wanted = {s.strip().upper() for s in states}
@@ -131,6 +132,13 @@ def run(states: list[str] | None = None, download: bool = False,
                     sum(1 for c in catalog if c["state"] == state))
 
     out_path = config.OUT_DIR / "forms_catalog.csv"
+    if dry_run:
+        logger.info("Dry-run: %d form links matched, nothing downloaded "
+                    "or written (catalog would be %s)", len(catalog), out_path)
+        for entry in catalog[:10]:
+            logger.info("  would catalog: [%s] %s -> %s", entry["state"],
+                        entry["form_name"], entry["doc_url"])
+        return catalog
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with out_path.open("w", newline="", encoding="utf-8") as fh:
         writer = csv.DictWriter(fh, fieldnames=CATALOG_FIELDS)
@@ -204,11 +212,15 @@ def main() -> None:
                         help="also download matched PDF/DOC documents")
     parser.add_argument("--check-links", action="store_true",
                         help="verify reference URLs and update the verified column")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="discover and match form links but download nothing "
+                             "and write no catalog")
     args = parser.parse_args()
     if args.check_links:
         sys.exit(0 if check_links(args.reference) == 0 else 1)
     states = [s for s in args.states.split(",") if s.strip()]
-    run(states or None, download=args.download, reference=args.reference)
+    run(states or None, download=args.download and not args.dry_run,
+        reference=args.reference, dry_run=args.dry_run)
 
 
 if __name__ == "__main__":

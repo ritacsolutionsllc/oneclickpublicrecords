@@ -34,7 +34,7 @@ import sys
 from pathlib import Path
 
 API_BASE = "https://app.base44.com/api/apps"
-BATCH = 200
+BATCH = 100
 
 TEXT = {"type": "string"}
 NUMBER = {"type": "number"}

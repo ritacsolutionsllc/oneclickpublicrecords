@@ -233,3 +233,18 @@ def _write_html():
                b"<tr><td>C1</td><td>$10.00</td></tr>"
                b"<tr><td>C2</td><td>$20.00</td></tr></table>")
     return path.name
+
+
+def test_normalize_row_skips_unparseable_money_with_case_id():
+    row = {"Parcel ID": "001-113-03", "Excess": "N/A", "Owner": "SMITH JOHN"}
+    records = normalize_rows([row], source_url="http://x", county="Lincoln",
+                             state="NV")
+    assert records == []
+
+
+def test_normalize_row_keeps_blank_money_with_case_id():
+    row = {"Parcel ID": "001-121-13", "Excess": "", "Owner": "SMITH JOHN"}
+    records = normalize_rows([row], source_url="http://x", county="Lincoln",
+                             state="NV")
+    assert len(records) == 1
+    assert records[0]["surplus_amount"] == ""

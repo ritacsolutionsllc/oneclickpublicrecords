@@ -163,12 +163,19 @@ def write_sources_csv(rows: list[dict], path: Path) -> Path:
 
 
 def bootstrap(counties_file: str | None = None, out_path: str | None = None,
-              refresh: bool = False) -> dict:
+              refresh: bool = False, dry_run: bool = False) -> dict:
     counties_file = counties_file or str(config.PROJECT_ROOT / DEFAULT_COUNTIES_FILE)
     out_path = out_path or str(config.PROJECT_ROOT / "sources.csv")
     counties = read_county_workbook(Path(counties_file))
     registry = fetch_registry(refresh=refresh)
     rows = build_rows(counties, registry)
+    if dry_run:
+        seeded = sum(1 for r in rows if r["seed_url"])
+        summary = {"counties": len(rows), "seeded": seeded,
+                   "unseeded": len(rows) - seeded, "out": out_path,
+                   "dry_run": True}
+        logger.info("Dry-run — sources.csv not written: %s", summary)
+        return summary
     write_sources_csv(rows, Path(out_path))
     seeded = sum(1 for r in rows if r["seed_url"])
     summary = {"counties": len(rows), "seeded": seeded,
@@ -186,8 +193,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", default=None, help="Output CSV path (default: sources.csv)")
     ap.add_argument("--refresh", action="store_true",
                     help="Re-download the county-site registry")
+    ap.add_argument("--dry-run", action="store_true",
+                    help="Build rows and print the summary without writing sources.csv")
     args = ap.parse_args(argv)
-    bootstrap(args.counties_file, args.out, refresh=args.refresh)
+    bootstrap(args.counties_file, args.out, refresh=args.refresh,
+              dry_run=args.dry_run)
     return 0
 
 

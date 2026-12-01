@@ -120,10 +120,11 @@ def _process_source(source, downloader, checkpoint, totals: dict) -> list[dict]:
 
 
 def run(sources_path: str, incremental: bool = True,
-        high_value: float = config.HIGH_VALUE_THRESHOLD) -> dict:
+        high_value: float = config.HIGH_VALUE_THRESHOLD,
+        dry_run: bool = False) -> dict:
     checkpoint = Checkpoint()
     downloader = Downloader(checkpoint=checkpoint)
-    conn = storage.init_db()
+    conn = None if dry_run else storage.init_db()
 
     known_keys: set[tuple] = set()
     if incremental:
@@ -151,12 +152,29 @@ def run(sources_path: str, incremental: bool = True,
                              source.county, exc)
                 continue
             totals["failures"] = totals.get("failures", 0)
-            _store_records(records, source, conn, totals, known_keys, high_value)
+            if dry_run:
+                records = dedupe(records)
+                enrich_flags(records, known_keys, high_value)
+                totals["records"] += len(records)
+                totals["new"] += sum(1 for r in records if r["is_new"])
+                for rec in records:
+                    if rec["is_new"] and rec["is_high_value"]:
+                        logger.warning("NEW HIGH-VALUE (dry-run): %s %s %s $%.2f %s",
+                                       rec["state"], rec["county"],
+                                       rec["case_or_parcel_id"],
+                                       rec["surplus_amount"], rec["source_url"])
+            else:
+                _store_records(records, source, conn, totals, known_keys,
+                               high_value)
             logger.info("=== %s / %s done: +%d records (run totals: %s) ===",
                         source.state, source.county, len(records), totals)
 
-    storage.export_csv(conn)
-    conn.close()
+    if not dry_run:
+        storage.export_csv(conn)
+    if conn:
+        conn.close()
+    if dry_run:
+        logger.info("Dry-run complete — nothing was written: %s", totals)
     logger.info("Run complete: %s", totals)
     return totals
 
@@ -176,6 +194,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="Re-scrape even unchanged files (default: incremental)")
     ap.add_argument("--high-value", type=float, default=config.HIGH_VALUE_THRESHOLD,
                     help="USD threshold for high-value alerts")
+    ap.add_argument("--dry-run", action="store_true",
+                    help="discover/download/parse but write no database or CSV")
     args = ap.parse_args(argv)
 
     if args.county or args.state:
@@ -183,7 +203,8 @@ def main(argv: list[str] | None = None) -> int:
                                        args.state or [])
 
     started = datetime.now(timezone.utc)
-    totals = run(args.sources, incremental=not args.full, high_value=args.high_value)
+    totals = run(args.sources, incremental=not args.full, high_value=args.high_value,
+                 dry_run=args.dry_run)
     print(f"Finished in {(datetime.now(timezone.utc) - started).total_seconds():.0f}s "
           f"-> {config.CSV_OUT_PATH}")
     return 0
