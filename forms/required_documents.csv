@@ -1,0 +1,28 @@
+scenario,doc_type,required_or_conditional,notes
+owner (individual),Completed state claim form,required,Most states reject photocopies of outdated forms; download from the program site the same day you file
+owner (individual),Government-issued photo ID,required,Driver license / state ID / passport; name must match the claimant name on the property
+owner (individual),SSN (full or last-4 per program rules),required,Used to match the property record; never email it unencrypted
+owner (individual),Proof of the reported address,conditional,Utility bill / lease / bank statement when the current address differs from the reported address
+owner (individual),Documentation linking you to the property,conditional,Stock certificate / payroll stub / account statement / policy number depending on the property type
+owner (individual),W-9,conditional,Required by many programs before disbursement
+owner (individual),Notarized signature,conditional,Several states (e.g. AR LA MS SC) require a notarized claim affidavit; follow the form's instructions
+heir / estate,Death certificate,required,Certified copy; some programs accept photocopies if they can verify vital records
+heir / estate,Proof of relationship,required,Birth certificate / marriage certificate / family-tree affidavit depending on state
+heir / estate,Estate authority document,conditional,Letters testamentary or letters of administration; OR small-estate affidavit where the estate qualifies (each state caps vary; commonly $25k-$100k)
+heir / estate,Multiple-heir agreement or joint claim forms,conditional,When several heirs share one property most programs pay all claimants jointly on one form
+heir / estate,Completed state claim form + claimant ID,required,Same as owner scenario; claimant is the heir or estate representative
+business / organization,Proof of business existence,required,Secretary of State registration / EIN letter / business license
+business / organization,Authority of signer,required,Certificate of incumbency / officer resolution / corporate POA when the signer is not the registered principal
+business / organization,Completed state claim form + W-9,required,Claimant is the business entity
+claim via power of attorney,Executed POA naming the claimant,required,The instrument must name the specific property owner as principal; a general blanket POA is often rejected
+claim via power of attorney,Notarized POA (or state statutory POA form),required,Notarization is required in most programs even where the state POA statute does not mandate it
+claim via power of attorney,Agent government photo ID,required,Some programs (e.g. CA NY) require the agent's own ID in addition to the principal's
+claim via power of attorney,State authorized-representative form,conditional,Several programs (e.g. CA SCO IL ILTreasurer TX Comptroller) prefer their own agent authorization instead of a POA; use the program form when offered
+claim via power of attorney,Copy of the property record or notice,conditional,Include the property ID / case number so the program can match the POA to the claim
+claim via power of attorney,POA scope check,required,Confirm the POA covers financial/property transactions AND that the principal is living; a POA terminates at death - see POA_GUIDE.md
+county tax-sale surplus / excess proceeds,Copy of the recorded tax deed or sale notice,conditional,County treasurers commonly require proof the claimant was an owner of record at the sale
+county tax-sale surplus / excess proceeds,County excess-proceeds claim form,required,County-specific form filed with the county treasurer-tax collector (NOT the state unclaimed property office)
+county tax-sale surplus / excess proceeds,Ownership proof at sale date,required,Recorded deed / title work showing ownership when the sale occurred
+county tax-sale surplus / excess proceeds,Claim-window check,required,Excess-proceeds claim windows are short and county-controlled (e.g. CA 1 year from deed recording under R&T 4675; TX Tax Code 34.21 governs county-held excess); verify with the county before promising a claim
+minor claim (parent/guardian),Guardianship or custody documentation,conditional,Court guardianship order or custodial parent affidavit per program rules
+minor claim (parent/guardian),Minor birth certificate + guardian ID,required,Funds are usually paid to the guardian for the minor

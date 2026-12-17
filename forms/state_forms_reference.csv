@@ -1,0 +1,52 @@
+state,program_office,unclaimed_property_url,claim_portal,forms_url,poa_policy,poa_form_url,surplus_funds_notes,notes,verified
+AL,Alabama State Treasury - Unclaimed Property Division,https://treasury.alabama.gov/unclaimed-property/,,,POA accepted; include notarized POA naming claimant and property,,,Counties run their own tax-sale excess-proceeds process; check the county treasurer,false
+AK,Alaska Dept of Revenue - Unclaimed Property,https://unclaimedproperty.alaska.gov/,,,POA accepted; program prefers its own claim form signed by agent,,,,false
+AZ,Arizona Dept of Revenue - Unclaimed Property,https://azunclaimed.gov/,,,POA/authorized representative accepted; use program claim form,,,,false
+AR,Arkansas Auditor of State - Unclaimed Property,https://auditor.ar.gov/,,,POA accepted with claim form; notarization required for heirship claims,,,,false
+CA,California State Controller - Unclaimed Property Division,https://sco.ca.gov/upd.html,,https://sco.ca.gov/upd_forms.html,POA or authorized legal representative accepted,https://sco.ca.gov/Files-UPD/upd-authorized-rep.pdf,County tax-sale excess proceeds: party of interest may claim through county treasurer; Rev & Tax Code 4675 window applies after deed records,Check county treasurer-tax collector for sale-specific forms,false
+CO,Colorado State Treasurer - Great Colorado Payback,https://coloradopayback.com/,,,POA accepted with notarized claim form,,,,false
+CT,Connecticut Office of the State Treasurer,https://ctbiglist.com/,,,POA/authorized representative accepted via claim form,,,,false
+DE,Delaware State Treasury - Office of Unclaimed Property,https://treasury.delaware.gov/abandoned-property/,https://delaware.fle-portal.com/,,POA accepted; Delaware requires claimant affidavit and may require representative documentation,,,,false
+DC,DC Office of the Chief Financial Officer - Unclaimed Property,https://otr.cfo.dc.gov/,,,POA accepted with claim form,,,,false
+FL,Florida Department of Financial Services - Division of Unclaimed Property,https://fltreasurehunt.gov/,,,POA/authorized representative accepted; FL provides its own agent authorization on claim form,,,FLTreasureHunt is the official claim portal,false
+GA,Georgia Dept of Revenue - Unclaimed Property Program,https://ucp.dor.ga.gov/,,,POA accepted; heirs use heirship affidavit package from DOR,,,,false
+HI,State of Hawaii - Unclaimed Property Branch (Dept of Budget & Finance),https://budget.hawaii.gov/,,,POA accepted with claim form; notarization required,,,,false
+ID,Idaho State Controller - Unclaimed Property,https://sco.idaho.gov/,,,POA accepted with claim form,,,,false
+IL,Illinois State Treasurer - I-Cash,https://illinoistreasurer.gov/,,,POA/authorized representative accepted; IL offers representative authorization on claim form,,,,false
+IN,Indiana Attorney General - Unclaimed Property Division,https://indianaunclaimed.gov/,,,POA/authorized representative accepted via claim portal,,,,false
+IA,Iowa State Treasurer - Great Iowa Treasure Hunt,https://iowatreasurer.gov/,,,POA/authorized representative accepted; heirs use IA small-estate process,,,,false
+KS,Kansas State Treasurer - KansasCash,https://treasurer.ks.gov/,https://kansascash.com/,,POA/authorized representative accepted via claim form,,,,false
+KY,Kentucky State Treasury - Unclaimed Property,https://kytreasury.com/unclaimed-property/,,,POA accepted with notarized claim form,,,,false
+LA,Louisiana State Treasury - Unclaimed Property,https://ucp.latreasury.com/,,,POA accepted; LA requires notarized claim affidavit,,,,false
+ME,Maine State Treasurer - Unclaimed Property,https://www.maine.gov/treasurer/,,,POA/authorized representative accepted with claim form,,,,false
+MD,Maryland Comptroller - Compliance Division Unclaimed Property,https://www.marylandtaxes.gov/,,,POA accepted with claim form,,,,false
+MA,Massachusetts State Treasury - Unclaimed Property Division,https://findmassmoney.com/,,,POA/authorized representative accepted via claim portal,,,,false
+MI,Michigan Dept of Treasury - Unclaimed Property,https://www.michigan.gov/unclaimedproperty,,,POA/authorized representative accepted via claim form,,,,false
+MN,Minnesota Dept of Commerce - Unclaimed Property,https://mn.gov/commerce/consumers/unclaimed-property/,,,POA/authorized representative accepted with claim form,,,,false
+MS,Mississippi State Treasury - Unclaimed Property Division,https://treasury.ms.gov/,,,POA accepted with notarized claim form,,,,false
+MO,Missouri State Treasurer - ShowMeMoney,https://showmemoney.gov/,,,POA/authorized representative accepted via claim portal,,,,false
+MT,Montana State Treasury - Unclaimed Property,https://unclaimedproperty.mt.gov/,,,POA accepted with claim form,,,,false
+NE,Nebraska State Treasurer - Unclaimed Property,https://treasurer.nebraska.gov/,,,POA/authorized representative accepted with claim form,,,,false
+NV,Nevada State Treasurer - Unclaimed Property,https://nevadatreasurer.gov/,,,POA/authorized representative accepted; NV claims handled via eClaim portal,,,,false
+NH,New Hampshire State Treasury - Unclaimed Property,https://www.nh.gov/treasurer/,,,POA accepted with notarized claim form,,,,false
+NJ,New Jersey Dept of the Treasury - Unclaimed Property Administration,https://unclaimedproperty.nj.gov/,,,POA/authorized representative accepted via claim form,,,,false
+NM,New Mexico Taxation & Revenue Dept - Unclaimed Property,https://unclaimedproperty.state.nm.us/,,,POA accepted with claim form,,,,false
+NY,New York Office of the State Comptroller - Office of Unclaimed Funds,https://www.osc.ny.gov/unclaimed-trust,,https://www.osc.ny.gov/unclaimed-trust/forms,POA or representative accepted; NY provides an authorized representative form,https://www.osc.ny.gov/files/unclaimed-trust/ouf-forms/pdf/ouf-51.pdf,Excess proceeds from county foreclosure sales are claimable through the county; check county for its own forms,NY requires notarization on many claim affidavits,false
+NC,NC Dept of State Treasurer - Unclaimed Property (NCCash),https://nccash.com/,,,POA/authorized representative accepted via claim portal,,,,false
+ND,North Dakota - Unclaimed Property,https://unclaimedproperty.nd.gov/,,,POA accepted with claim form,,,,false
+OH,Ohio Dept of Commerce - Division of Unclaimed Funds,https://com.ohio.gov/divisions-and-programs/unclaimed-funds/unclaimed-funds,,,POA/authorized representative accepted; OH provides agent authorization with claim forms,,,,false
+OK,Oklahoma State Treasurer - Unclaimed Property,https://unclaimedproperty.ok.gov/,,,POA/authorized representative accepted via claim portal,,,,false
+OR,Oregon Dept of Revenue - Unclaimed Property,https://www.oregon.gov/dor/,,,POA accepted with claim form,,,,false
+PA,Pennsylvania State Treasury - Unclaimed Property (PA Treasury),https://www.patreasury.gov/unclaimed-property/,,,POA/authorized representative accepted via claim portal,,,,false
+RI,Rhode Island State Treasury - Unclaimed Property,https://treasury.ri.gov/unclaimed-property,,,POA/authorized representative accepted with claim form,,,,false
+SC,South Carolina State Treasurer - Unclaimed Property,https://treasurer.sc.gov/,,,POA accepted with notarized claim form,,,,false
+SD,South Dakota State Treasurer - Unclaimed Property,https://unclaimedproperty.sd.gov/,,,POA accepted with claim form,,,,false
+TN,Tennessee State Treasury - ClaimItTN (Unclaimed Property),https://treasury.tn.gov/Unclaimed-Property,,,POA/authorized representative accepted via ClaimItTN portal,,,,false
+TX,Texas Comptroller - Unclaimed Property (ClaimItTexas),https://comptroller.texas.gov/programs/unclaimed/,https://claimittexas.gov/,https://comptroller.texas.gov/programs/unclaimed/how-to-file.php,POA/authorized representative accepted; TX claim form includes agent authorization section,,County tax-sale excess proceeds: Tax Code 34.21 governs claims to the taxing units; claim window runs from sale date and unclaimed amounts eventually escheat,File with the county that held the sale (not the Comptroller) for tax-sale excess,false
+UT,Utah State Treasurer - Unclaimed Property (MyCash),https://mycash.utah.gov/,,,POA/authorized representative accepted via claim portal,,,,false
+VT,Vermont State Treasurer - Unclaimed Property,https://www.vermonttreasurer.gov/,,,POA/authorized representative accepted with claim form,,,,false
+VA,Virginia State Treasury - Unclaimed Property Division,https://www.vamoneysearch.org/,,,POA/authorized representative accepted via claim portal,,,,false
+WA,Washington State Dept of Revenue - Unclaimed Property Section,https://uco.wa.gov/,,,POA/authorized representative accepted via claim portal,,,,false
+WV,West Virginia State Treasury - Unclaimed Property,https://www.wvtreasury.com/,,,POA accepted with notarized claim form,,,,false
+WI,Wisconsin Dept of Revenue - Unclaimed Property,https://www.revenue.wi.gov/,,,POA accepted with claim form,,,,false
+WY,Wyoming State Treasurer - Unclaimed Property,https://wyomingtreasurer.gov/,,,POA accepted with claim form,,,,false
